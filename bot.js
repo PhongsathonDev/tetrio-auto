@@ -724,7 +724,37 @@
       const basePieces =
         stateCtx && typeof stateCtx.piecesPlaced === "number" ? stateCtx.piecesPlaced : -1;
       const baseHold = stateCtx && stateCtx.holdUpper ? stateCtx.holdUpper : "";
-      const beam = isHuman && styleCfg ? styleCfg.beam : 8;
+      const holdType = stateCtx && stateCtx.holdType ? stateCtx.holdType : null;
+      const nextNextType = stateCtx && stateCtx.nextNextType ? stateCtx.nextNextType : null;
+      const isHoldEval = !!(stateCtx && stateCtx.isHoldEval);
+      const nextUpper = String(nextType).toUpperCase();
+      const strat = getStrategy(strategy);
+
+      // Next turn Hold is unlocked after c1 locks, so also evaluate swapping to Hold (or stashing nextType).
+      let altNextType = null;
+      let altHoldUpper = baseHold;
+      let altPenalty = 0;
+      let altBeamCap = Infinity;
+      if (holdType && String(holdType).toUpperCase() !== nextUpper) {
+        altNextType = holdType;
+        altHoldUpper = nextUpper;
+        altPenalty =
+          strat.allowTSpin && String(holdType).toUpperCase() === "T" ? 2.5 : 5.5;
+      } else if (
+        !isHoldEval &&
+        !holdType &&
+        nextNextType &&
+        String(nextNextType).toUpperCase() !== nextUpper
+      ) {
+        altNextType = nextNextType;
+        altHoldUpper = nextUpper;
+        altPenalty = 8.5;
+        altBeamCap = 3;
+      }
+
+      const baseBeam = isHuman && styleCfg ? styleCfg.beam : 8;
+      const hasImminentT = strat.allowTSpin && (baseHold === "T" || nextUpper === "T");
+      const beam = hasImminentT || holdType ? baseBeam + 2 : baseBeam;
       const limit = Math.min(beam, all.length);
       for (let i = 0; i < limit; i++) {
         const c1 = all[i];
@@ -739,7 +769,22 @@
           piecesPlaced: basePieces,
           holdUpper: baseHold
         });
-        c1.score = c1.score1 + 0.52 * nextBest;
+        let best2Ply = nextBest;
+        if (altNextType && i < altBeamCap) {
+          const alt2Best =
+            best1PlyScore(game, c1.nextBoard, altNextType, strategy, {
+              combo: nextCombo,
+              b2b: nextB2b,
+              allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
+              piecesPlaced: basePieces,
+              holdUpper: altHoldUpper
+            }) - altPenalty;
+          if (alt2Best > best2Ply) {
+            best2Ply = alt2Best;
+            c1.holdLookahead = true;
+          }
+        }
+        c1.score = c1.score1 + 0.52 * best2Ply;
       }
       all.length = limit;
       all.sort((a, b) => b.score - a.score);
@@ -1065,16 +1110,19 @@
       const allowTucks = settings.tucks && allowSoftDrop;
       const allowTSpin = allowSoftDrop && (settings.tucks || !!strat.allowTSpin);
       const holdUpper = S.hold ? String(S.hold).toUpperCase() : "";
+      const nextType = S.bag && S.bag.length ? S.bag[0] : null;
+      const nextNextType = S.bag && S.bag.length > 1 ? S.bag[1] : null;
       const stateCtx = {
         combo: bot.combo,
         b2b: bot.b2b,
         allowTSpin,
         piecesPlaced: serial,
         holdUpper,
+        holdType: S.hold || null,
+        nextNextType,
         prevHoles: holes,
         prevStackHeight: stackHeight
       };
-      const nextType = S.bag && S.bag.length ? S.bag[0] : null;
       const best = choosePlacement(
         game,
         S.board,
@@ -1117,37 +1165,16 @@
         ) {
           shouldHold = true;
         } else if (alt && alt !== piece.type) {
-          let margin = isHuman
-            ? Math.max(
-                strictNet ? 45 : 0,
-                bellRandom(styleCfg.holdMarginMin, styleCfg.holdMarginMax)
-              )
-            : strictNet
-            ? 45
-            : 25;
-          if (typeof strat.holdMarginAdjust === "function") {
-            margin += strat.holdMarginAdjust({
-              pieceUpper: pUpper,
-              holdUpper: holdUpperCtx,
-              altUpper,
-              strategy: settings.strategy,
-              strictNet,
-              isHuman,
-              stackHeight,
-              visibleH,
-              combo: bot.combo,
-              b2b: bot.b2b,
-              piecesPlaced: serial,
-              holes,
-              bestTspinLv: best.tspinLv || 0
-            });
-          }
+          const altNextType = S.hold ? (S.bag && S.bag[0]) || null : (S.bag && S.bag[1]) || null;
+          const altNextNextType = S.hold
+            ? (S.bag && S.bag[1]) || null
+            : (S.bag && S.bag[2]) || null;
           const altBest = choosePlacement(
             game,
             S.board,
             alt,
             0,
-            S.hold ? (S.bag && S.bag[0]) || null : (S.bag && S.bag[1]) || null,
+            altNextType,
             settings.strategy,
             settings.lookahead,
             false,
@@ -1155,10 +1182,45 @@
             styleCfg,
             stackHeight,
             visibleH,
-            { ...stateCtx, holdUpper: pUpper }
+            {
+              ...stateCtx,
+              holdUpper: pUpper,
+              holdType: piece.type,
+              nextNextType: altNextNextType,
+              isHoldEval: true
+            }
           );
-          if (altBest && altBest.score > best.score + margin) {
-            shouldHold = true;
+          if (altBest) {
+            let margin = isHuman
+              ? Math.max(
+                  strictNet ? 45 : 0,
+                  bellRandom(styleCfg.holdMarginMin, styleCfg.holdMarginMax)
+                )
+              : strictNet
+              ? 45
+              : 25;
+            if (typeof strat.holdMarginAdjust === "function") {
+              margin += strat.holdMarginAdjust({
+                pieceUpper: pUpper,
+                holdUpper: holdUpperCtx,
+                altUpper,
+                strategy: settings.strategy,
+                strictNet,
+                isHuman,
+                stackHeight,
+                visibleH,
+                combo: bot.combo,
+                b2b: bot.b2b,
+                piecesPlaced: serial,
+                holes,
+                bestTspinLv: best.tspinLv || 0,
+                altTspinLv: altBest.tspinLv || 0,
+                altLinesCleared: altBest.linesCleared || 0
+              });
+            }
+            if (altBest.score > best.score + margin) {
+              shouldHold = true;
+            }
           }
         }
 

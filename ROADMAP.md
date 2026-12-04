@@ -17,7 +17,7 @@
 ---
 
 ### 2. Hold-Aware Lookahead (อ่านคอมโบควบคู่กับชิ้นใน Hold)
-- **สถานะ**: `TODO` (Priority: สูง)
+- **สถานะ**: `DONE` (รองรับแล้วใน [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js) และ [strategies.js](file:///h:/My%20Drive/tetrio-auto/strategies.js) — `v1.6.0`)
 - **ปัญหาปัจจุบัน**: [`choosePlacement`](file:///h:/My%20Drive/tetrio-auto/bot.js) อ่านล่วงหน้าเฉพาะ `nextType` (`S.bag[0]`) แต่ยังไม่ประเมินกรณี *"วางชิ้นนี้แล้วกด Hold หยิบชิ้นใน Hold (`S.hold`) มายิงต่อทันที"*
 - **เป้าหมาย**: ให้ [`choosePlacement`](file:///h:/My%20Drive/tetrio-auto/bot.js) พิจารณา `max(nextType, holdUpper)` (โดยคิด penalty ของการเสียโอกาสหรือเงื่อนไข `!S.holdlocked` รอบถัดไป) และเก็บผลคะแนนเพิ่มสำหรับจังหวะ **Donate TSD** กับ **DT Cannon / C-Spin / TST**
 - **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [strategies.js](file:///h:/My%20Drive/tetrio-auto/strategies.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
@@ -62,6 +62,9 @@
 
 ## รายการที่ทำแล้ว (`Completed`)
 
+- **Hold-Aware Lookahead (`v1.6.0`)**:
+  - [`choosePlacement`](file:///h:/My%20Drive/tetrio-auto/bot.js) ประเมินคู่ `max(nextType, holdType/nextNextType)` (พร้อมขยาย beam เมื่อมี `T` หรือ Hold เพื่อไม่ให้ตกหล่นท่า **Donate TSD / TST**)
+  - [`tick`](file:///h:/My%20Drive/tetrio-auto/bot.js) ส่งข้อมูล `altTspinLv` / `altLinesCleared` ให้ `holdMarginAdjust` ใน [strategies.js](file:///h:/My%20Drive/tetrio-auto/strategies.js) เพื่อดึง `T`/`I` ออกจาก Hold มายิง TSD/TST/Quad ได้ทันที
 - **แก้ไขกฎและฟิสิกส์ใน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) ให้ตรงตาม [TETRIO_RULES.md](file:///h:/My%20Drive/tetrio-auto/TETRIO_RULES.md)**:
   - จุดเกิดชิ้น `17.98` (`ceil = 18`) + fallback ขึ้น 1 แถวเมื่อถูกขวาง
   - ตารางหมุนเตะ `SRS+` ของชิ้น `I` แบบสมมาตร และแก้พิกัด `KICKS_180` (`1->3`, `3->1`, `2->0`)

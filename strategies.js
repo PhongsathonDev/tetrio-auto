@@ -280,7 +280,8 @@
         if (wellClean) adj += 7;
         return adj;
       },
-      holdMarginAdjust({ holdUpper }) {
+      holdMarginAdjust({ holdUpper, altLinesCleared }) {
+        if (holdUpper === "I" && altLinesCleared === 4) return -14;
         return holdUpper === "I" ? 22 : 0;
       }
     },
@@ -309,10 +310,12 @@
 
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv }) {
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared }) {
         if (bestTspinLv > 0) return 40;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
         if (holdUpper === "T") return 30;
         if (pieceUpper === "T") return !holdUpper ? -30 : -20;
+        if (holdUpper === "I" && altLinesCleared === 4) return -12;
         if (holdUpper === "I") return 10;
         return 0;
       }
@@ -365,13 +368,16 @@
 
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, piecesPlaced }) {
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, piecesPlaced }) {
         if (bestTspinLv > 0) return 45;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared === 3) return -30;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared === 2 && piecesPlaced >= 14) return -14;
         if (piecesPlaced >= 0 && piecesPlaced < 12 && pieceUpper === "T" && !holdUpper) {
           return -55;
         }
         if (holdUpper === "T") return 34;
         if (pieceUpper === "T") return !holdUpper ? -34 : -22;
+        if (holdUpper === "I" && altLinesCleared === 4) return -10;
         if (holdUpper === "I") return 10;
         return 0;
       }
@@ -463,8 +469,10 @@
 
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, stackHeight, holes }) {
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes }) {
         if (bestTspinLv > 0) return 42;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
+        if (holdUpper === "I" && altLinesCleared === 4) return -12;
         if ((typeof holes === "number" && holes >= 3) || stackHeight >= 11) {
           return holdUpper === "T" ? 12 : 0;
         }
