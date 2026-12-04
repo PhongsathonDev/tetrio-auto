@@ -23,12 +23,65 @@
   } = core;
   const { fits, evalBoard, boardMetrics, placements, choosePlacement } = core.planner;
 
+  const pendingKeyups = new Map();
+
+  function computeHumanDwellMs(key) {
+    const act = clampActMs(settings.speedMs);
+    if (key === "moveLeft" || key === "moveRight") {
+      const hi = Math.min(42, Math.max(20, act * 0.42));
+      const lo = Math.min(22, hi * 0.58);
+      return bellRandom(lo, hi);
+    }
+    const hi = Math.min(96, Math.max(26, act * 0.85));
+    const lo = Math.min(42, hi * 0.55);
+    return bellRandom(lo, hi);
+  }
+
+  function flushKeyups(now, forceAll = false) {
+    for (const [key, entry] of pendingKeyups.entries()) {
+      if (!entry.game || !entry.game.esm || (entry.game.gsm && entry.game.gsm.destroyed)) {
+        pendingKeyups.delete(key);
+        continue;
+      }
+      if (forceAll || now >= entry.releaseAt) {
+        try {
+          const up = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
+          entry.game.esm.Push("keyup", { key, subframe: up });
+        } catch (e) {
+          /* ignore */
+        }
+        pendingKeyups.delete(key);
+      }
+    }
+  }
+
+  function hasHeldMoveKey() {
+    return pendingKeyups.has("moveLeft") || pendingKeyups.has("moveRight");
+  }
+
   function send(game, keys, human = false) {
     if (human && keys.length === 1) {
-      const down = Math.round((0.08 + Math.random() * 0.28) * 100) / 100;
-      const up = Math.min(0.95, Math.round((down + 0.12 + Math.random() * 0.24) * 100) / 100);
-      game.esm.Push("keydown", { key: keys[0], subframe: down });
-      game.esm.Push("keyup", { key: keys[0], subframe: up });
+      const key = keys[0];
+      const now = performance.now();
+      if (pendingKeyups.has(key)) {
+        const prev = pendingKeyups.get(key);
+        if (prev && prev.game && prev.game.esm) {
+          try {
+            const up = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
+            prev.game.esm.Push("keyup", { key, subframe: up });
+          } catch (e) {
+            /* ignore */
+          }
+        }
+        pendingKeyups.delete(key);
+      }
+      const down = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
+      game.esm.Push("keydown", { key, subframe: down });
+      pendingKeyups.set(key, {
+        game,
+        releaseAt: now + computeHumanDwellMs(key),
+        downAt: now
+      });
       return;
     }
     // Different subframes keep the events ordered inside one game frame,
@@ -71,7 +124,11 @@
   function releaseSoftDrop() {
     if (bot.softDropHeld && bot.softDropGame && bot.softDropGame.esm) {
       try {
-        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.9 });
+        const up =
+          settings.mode === "human"
+            ? Math.round((0.02 + Math.random() * 0.94) * 100) / 100
+            : 0.9;
+        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: up });
       } catch (e) {
         /* ignore */
       }
@@ -149,6 +206,7 @@
     if (!S.playing) {
       bot.status = S.gameoverreason ? "game over - " + S.gameoverreason : "not playing";
       resetPieceState();
+      flushKeyups(now, true);
       // Online ends in a result screen / lobby, so retrying is manual.
       if (!online && settings.autoRetry && S.gameoverreason && now - bot.lastRetry > 1600) {
         const el = document.querySelector("#start_results, [data-id='retry']");
@@ -162,6 +220,7 @@
     if (S.destroyed) {
       bot.status = "game closed";
       resetPieceState();
+      pendingKeyups.clear();
       return;
     }
     if (!bot.on) {
@@ -170,6 +229,7 @@
     }
     if (S.pause) {
       releaseSoftDrop();
+      flushKeyups(now, true);
       bot.status = "paused";
       return;
     }
@@ -493,6 +553,7 @@
     }
 
     if (bot.plan.preMoves > 0 && piece.x !== bot.plan.x && piece.r !== bot.plan.r) {
+      if (isHuman && hasHeldMoveKey()) return;
       const dx = bot.plan.x - piece.x;
       const dir = dx > 0 ? 1 : -1;
       const key = dir > 0 ? "moveRight" : "moveLeft";
@@ -519,6 +580,7 @@
       } else {
         keys = [d === 1 ? "rotateCW" : "rotateCCW"];
       }
+      if (isHuman && keys.length === 1 && pendingKeyups.has(keys[0])) return;
       const fromR = piece.r;
       send(game, keys, isHuman);
       bot.moveStreak = 0;
@@ -527,6 +589,7 @@
     };
 
     const moveTowardX = (targetX, mult = 0.9) => {
+      if (isHuman && hasHeldMoveKey()) return;
       const dx = targetX - piece.x;
       const dir = dx > 0 ? 1 : -1;
       const count = Math.min(Math.abs(dx), maxBatch);
@@ -549,13 +612,20 @@
           return "abort";
         }
         if (!bot.softDropHeld) {
-          game.esm.Push("keydown", { key: "softDrop", subframe: 0.15 });
+          const down = isHuman ? Math.round((0.02 + Math.random() * 0.94) * 100) / 100 : 0.15;
+          game.esm.Push("keydown", { key: "softDrop", subframe: down });
           bot.softDropHeld = true;
           bot.softDropGame = game;
         }
         return "wait";
       }
-      releaseSoftDrop();
+      if (bot.softDropHeld) {
+        releaseSoftDrop();
+        if (isHuman && (piece.locking || 0) < 20) {
+          bot.nextAt = Math.max(bot.nextAt, now + bellRandom(18, 32));
+          return "released";
+        }
+      }
       return "ready";
     };
 
@@ -635,6 +705,7 @@
 
     if (bot.plan.overshootX != null) {
       if (piece.x !== bot.plan.overshootX) {
+        if (isHuman && hasHeldMoveKey()) return;
         const dx = bot.plan.overshootX - piece.x;
         const dir = dx > 0 ? 1 : -1;
         const key = dir > 0 ? "moveRight" : "moveLeft";
@@ -650,6 +721,7 @@
     }
 
     if (piece.x !== bot.plan.x) {
+      if (isHuman && hasHeldMoveKey()) return;
       const dx = bot.plan.x - piece.x;
       const dir = dx > 0 ? 1 : -1;
       const count = Math.min(Math.abs(dx), maxBatch);
@@ -687,6 +759,7 @@
 
   function loop() {
     try {
+      flushKeyups(performance.now());
       tick();
     } catch (err) {
       bot.lastError = String(err && err.message ? err.message : err);
@@ -727,6 +800,7 @@
     bot.on = false;
     bot.status = "stopped";
     resetPieceState();
+    flushKeyups(performance.now(), true);
     if (typeof core.onUiUpdate === "function") core.onUiUpdate();
   }
 
