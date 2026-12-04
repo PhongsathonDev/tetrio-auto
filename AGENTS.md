@@ -25,3 +25,8 @@ Read and follow these rules on every task in this repository. Before modifying p
 - Extension files load into TETR.IO's `MAIN` world in order: `hook.js` -> `strategies.js` -> `bot.js`.
 - Keep all placement strategies cleanly inside `window.__TA_STRATEGIES` in `strategies.js` without duplicating logic across strategies.
 - Keep the UI flat monochrome dark (`#121214`), with `ms`-only speed slider (`6–240 ms`) and 5 `Human Style` levels (`Beginner`, `Casual`, `Balanced`, `Pro`, `Master`). Do **not** re-introduce `PPS` mode, `Profile`, `Panic`, `Preset`, or `Online` blocking toggles.
+
+## 4. Git Commit & Push Workflow
+
+- After completing and verifying a new feature, strategy, fix, or meaningful doc/simulator update (with `manifest.json` version bumped when extension files changed, checks passing, and all temporary `[TA-...]` debug logs removed), **commit and push directly to GitHub (`origin/main`)** as appropriate.
+- Stage only clean project files (respect `.gitignore`; never commit temporary scratch scripts, debug logs, or OS junk like `desktop.ini`), write a clear concise commit message (e.g. `feat: ...`, `fix: ...`, `docs: ...`), and verify `git status -sb` is clean after pushing.
