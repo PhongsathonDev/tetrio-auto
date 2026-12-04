@@ -131,6 +131,7 @@ pub struct BotPlayer {
     move_held_last_x: i32,
     move_held_moved_at: f64,
     move_held_moved: bool,
+    move_held_release_at: f64,
     soft_drop_held: bool,
     soft_drop_down_at: f64,
     combo: i32,
@@ -161,6 +162,7 @@ impl BotPlayer {
             move_held_last_x: 0,
             move_held_moved_at: 0.0,
             move_held_moved: false,
+            move_held_release_at: 0.0,
             soft_drop_held: false,
             soft_drop_down_at: 0.0,
             combo: 0,
@@ -183,14 +185,19 @@ impl BotPlayer {
         if !self.cfg.is_human {
             return act;
         }
-        let min_f = if strict_net { 34.0 } else { floor_ms };
+        let min_f = if strict_net { 36.0 } else { floor_ms };
         min_f.max(self.jitter_delay(act * mult))
     }
 
     fn release_soft_drop(&mut self, eng: &mut TetrioSimEngine) -> bool {
         let was_held = self.soft_drop_held;
         if was_held {
-            eng.push_input(false, Key::SoftDrop, 0.05);
+            let up = if self.cfg.is_human {
+                ((0.52 + self.rng.next_f64() * 0.36) * 100.0).round() / 100.0
+            } else {
+                0.85
+            };
+            eng.push_input(false, Key::SoftDrop, up);
         }
         self.soft_drop_held = false;
         self.soft_drop_down_at = 0.0;
@@ -210,6 +217,7 @@ impl BotPlayer {
         self.move_held_last_x = 0;
         self.move_held_moved_at = 0.0;
         self.move_held_moved = false;
+        self.move_held_release_at = 0.0;
     }
 
     fn reset_piece_state(&mut self, eng: &mut TetrioSimEngine) {
@@ -287,6 +295,7 @@ impl BotPlayer {
         self.move_held_last_x = cur_x;
         self.move_held_moved_at = now_ms;
         self.move_held_moved = false;
+        self.move_held_release_at = 0.0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -301,40 +310,54 @@ impl BotPlayer {
         act: f64,
         now_ms: f64,
     ) -> DropStatus {
-        let landed = piece.locking > 0 && piece.y >= target_y - 1.25;
+        let lk = piece.locking;
+        let landed = lk > 0 && piece.y >= target_y - 1.25;
+        if lk >= 3 && piece.y < target_y - 1.25 {
+            self.release_soft_drop(eng);
+            self.next_at = now_ms + self.step_delay(act, strict_net, 0.45, 24.0);
+            return DropStatus::Abort;
+        }
         if piece.y < target_y - 0.08 && !landed {
             if last_drop_y.is_none_or(|ly| piece.y > ly + 0.05) {
                 *last_drop_y = Some(piece.y);
                 *drop_at = now_ms;
             } else if now_ms - *drop_at >= if strict_net { 1600.0 } else { 1200.0 } {
                 self.release_soft_drop(eng);
+                self.next_at = now_ms + self.step_delay(act, strict_net, 0.45, 24.0);
                 return DropStatus::Abort;
             }
             if !self.soft_drop_held {
-                eng.push_input(true, Key::SoftDrop, 0.15);
+                let down = if self.cfg.is_human {
+                    ((0.08 + self.rng.next_f64() * 0.28) * 100.0).round() / 100.0
+                } else {
+                    0.15
+                };
+                eng.push_input(true, Key::SoftDrop, down);
                 self.soft_drop_held = true;
                 self.soft_drop_down_at = now_ms;
             }
             return DropStatus::Wait;
         }
-        if self.soft_drop_held && strict_net {
-            if now_ms - self.soft_drop_down_at < 34.0 && piece.locking < 18 {
+        if self.soft_drop_held {
+            let min_hold = if strict_net { 34.0 } else { 24.0 };
+            if now_ms - self.soft_drop_down_at < min_hold && lk < 18 {
                 return DropStatus::Wait;
             }
             self.release_soft_drop(eng);
-            let wait_ms = if piece.locking >= 22 {
-                0.0
-            } else if piece.locking >= 16 {
-                34.0
-            } else {
-                (act * 0.38).round().clamp(34.0, 52.0)
-            };
-            if wait_ms > 0.0 {
-                self.next_at = now_ms + wait_ms;
-                return DropStatus::Released;
+            if strict_net || self.cfg.is_human {
+                let min_wait = if strict_net { 36.0 } else { 22.0 };
+                let wait_ms = if lk >= 22 {
+                    0.0
+                } else if lk >= 16 {
+                    min_wait
+                } else {
+                    (act * 0.38).round().clamp(min_wait, 54.0)
+                };
+                if wait_ms > 0.0 {
+                    self.next_at = now_ms + wait_ms;
+                    return DropStatus::Released;
+                }
             }
-        } else {
-            self.release_soft_drop(eng);
         }
         DropStatus::Ready
     }
@@ -362,7 +385,12 @@ impl BotPlayer {
     }
 
     pub fn tick(&mut self, eng: &mut TetrioSimEngine, now_ms: f64) {
-        if !eng.playing || eng.pause || !eng.started || eng.sleep_frames > 0 {
+        if !eng.playing || eng.pause || !eng.started {
+            return;
+        }
+        if eng.sleep_frames > 0 {
+            self.release_soft_drop(eng);
+            self.release_move_key(eng);
             return;
         }
         let strict_net = eng.net_socket;
@@ -456,6 +484,15 @@ impl BotPlayer {
                 self.move_held_moved = true;
             }
             if piece.x == self.move_held_wall_x {
+                if is_human && piece.locking == 0 {
+                    if self.move_held_release_at == 0.0 {
+                        self.move_held_release_at = now_ms + self.bell_random(24.0, 68.0);
+                        return;
+                    }
+                    if now_ms < self.move_held_release_at {
+                        return;
+                    }
+                }
                 self.release_move_key(eng);
                 self.pending = None;
                 self.stuck = 0;
@@ -464,27 +501,26 @@ impl BotPlayer {
                 let plan_x = self.plan.as_ref().map_or(piece.x, |p| p.x);
                 if piece.x == plan_x {
                     let wait = if strict_net {
-                        self.step_delay(act, strict_net, 0.28, 34.0)
+                        self.step_delay(act, strict_net, 0.32, 36.0)
                     } else if is_human {
-                        self.step_delay(act, strict_net, 0.22, 12.0)
+                        self.step_delay(act, strict_net, 0.24, 24.0)
                     } else {
-                        0.0
+                        20.0
                     };
-                    if wait > 0.0 {
-                        self.next_at = now_ms + wait;
-                    }
+                    self.next_at = now_ms + wait;
                 } else {
                     let wait = if strict_net {
-                        self.step_delay(act, strict_net, 0.45, 42.0)
+                        self.step_delay(act, strict_net, 0.48, 42.0)
                     } else if is_human {
-                        self.step_delay(act, strict_net, 0.38, 18.0)
+                        self.step_delay(act, strict_net, 0.40, 24.0)
                     } else {
-                        act
+                        act.max(24.0)
                     };
                     self.next_at = now_ms + wait;
                 }
                 return;
             }
+            self.move_held_release_at = 0.0;
             let wait_limit = if self.move_held_moved {
                 if strict_net { 240.0 } else { 160.0 }
             } else if strict_net {
@@ -497,7 +533,7 @@ impl BotPlayer {
                 if let Some(pl) = &mut self.plan {
                     pl.use_das = false;
                 }
-                self.next_at = now_ms + if strict_net { 34.0 } else { 16.0 };
+                self.next_at = now_ms + if strict_net { 36.0 } else { 24.0 };
                 return;
             }
             return;
@@ -862,7 +898,7 @@ impl BotPlayer {
                         at_ms: now_ms,
                         from_val: piece.r as i32,
                     });
-                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.55, 14.0);
+                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.62, 16.0);
                     return;
                 }
                 ts.phase = SpinPhase::Done;
@@ -998,8 +1034,8 @@ impl BotPlayer {
                 };
                 self.move_dir = dir;
                 let mult = match self.move_streak {
-                    1 => 0.92,
-                    2 => 0.74,
+                    1 => 0.95,
+                    2 => 0.78,
                     _ => style_cfg.arr_factor,
                 };
                 self.next_at = now_ms + self.step_delay(act, strict_net, mult, 11.0);
@@ -1068,11 +1104,11 @@ impl BotPlayer {
             from_val: cur_r as i32,
         });
         let mult = if self.cfg.is_human {
-            if has_more_move { 0.62 } else { 0.68 }
+            if has_more_move { 0.72 } else { 0.78 }
         } else {
             0.95
         };
-        self.next_at = now_ms + self.step_delay(act, strict_net, mult, 14.0);
+        self.next_at = now_ms + self.step_delay(act, strict_net, mult, 16.0);
     }
 
     #[allow(clippy::too_many_arguments)]

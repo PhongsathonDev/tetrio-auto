@@ -61,6 +61,7 @@
     moveHeldLastX: 0,
     moveHeldMovedAt: 0,
     moveHeldMoved: false,
+    moveHeldReleaseAt: 0,
     softDropHeld: false,
     softDropGame: null,
     softDropDownAt: 0,
@@ -80,7 +81,11 @@
     const wasHeld = bot.softDropHeld;
     if (wasHeld && bot.softDropGame && bot.softDropGame.esm) {
       try {
-        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.05 });
+        const up =
+          settings.mode === "human"
+            ? Math.round((0.52 + Math.random() * 0.36) * 100) / 100
+            : 0.85;
+        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: up });
       } catch (e) {
         /* ignore */
       }
@@ -109,6 +114,7 @@
     bot.moveHeldLastX = 0;
     bot.moveHeldMovedAt = 0;
     bot.moveHeldMoved = false;
+    bot.moveHeldReleaseAt = 0;
   }
 
   function resetPieceState() {
@@ -169,6 +175,7 @@
     bot.moveHeldLastX = curX;
     bot.moveHeldMovedAt = now;
     bot.moveHeldMoved = false;
+    bot.moveHeldReleaseAt = 0;
   }
 
   function tick() {
@@ -258,6 +265,8 @@
       return;
     }
     if (game.fm && typeof game.fm.IsSleep === "function" && game.fm.IsSleep()) {
+      releaseSoftDrop();
+      releaseMoveKey();
       bot.status = "spawning";
       return;
     }
@@ -321,7 +330,7 @@
 
     const stepDelay = (mult = 1, floorMs = 10) => {
       if (!isHuman) return act;
-      return Math.max(strictNet ? 34 : floorMs, jitterDelay(act * mult, 0.24));
+      return Math.max(strictNet ? 36 : floorMs, jitterDelay(act * mult, 0.24));
     };
 
     if (now < bot.nextAt) return;
@@ -363,6 +372,13 @@
         bot.moveHeldMoved = true;
       }
       if (piece.x === bot.moveHeldWallX) {
+        if (isHuman && (piece.locking || 0) === 0) {
+          if (bot.moveHeldReleaseAt === 0) {
+            bot.moveHeldReleaseAt = now + bellRandom(24, 68);
+            return;
+          }
+          if (now < bot.moveHeldReleaseAt) return;
+        }
         releaseMoveKey();
         bot.pending = null;
         bot.stuck = 0;
@@ -371,21 +387,22 @@
         const planX = bot.plan ? bot.plan.x : piece.x;
         if (piece.x === planX) {
           const wait = strictNet
-            ? stepDelay(0.28, 34)
+            ? stepDelay(0.32, 36)
             : isHuman
-            ? stepDelay(0.22, 12)
-            : 0;
-          if (wait > 0) bot.nextAt = now + wait;
+            ? stepDelay(0.24, 24)
+            : 20;
+          bot.nextAt = now + wait;
         } else {
           const wait = strictNet
-            ? stepDelay(0.45, 42)
+            ? stepDelay(0.48, 42)
             : isHuman
-            ? stepDelay(0.38, 18)
-            : act;
+            ? stepDelay(0.40, 24)
+            : Math.max(24, act);
           bot.nextAt = now + wait;
         }
         return;
       }
+      bot.moveHeldReleaseAt = 0;
       const waitLimit = bot.moveHeldMoved
         ? strictNet
           ? 240
@@ -396,7 +413,7 @@
       if (now - bot.moveHeldMovedAt >= waitLimit) {
         releaseMoveKey();
         if (bot.plan) bot.plan.useDas = false;
-        bot.nextAt = now + (strictNet ? 34 : 16);
+        bot.nextAt = now + (strictNet ? 36 : 24);
         return;
       }
       return;
@@ -662,8 +679,8 @@
       send(game, keys, isHuman);
       bot.moveStreak = 0;
       bot.pending = { kind: "rotate", at: now, fromR };
-      const mult = isHuman ? (hasMoreMove ? 0.62 : 0.68) : 0.95;
-      bot.nextAt = now + stepDelay(mult, 14);
+      const mult = isHuman ? (hasMoreMove ? 0.72 : 0.78) : 0.95;
+      bot.nextAt = now + stepDelay(mult, 16);
     };
 
     const moveTowardX = (targetX, allowDas = false, mult = 0.85) => {
@@ -686,7 +703,14 @@
     };
 
     const softDropTowardY = (targetY, stateObj) => {
-      const landed = piece.locking > 0 && typeof piece.y === "number" && piece.y >= targetY - 1.25;
+      const lk = piece.locking || 0;
+      const landed = lk > 0 && typeof piece.y === "number" && piece.y >= targetY - 1.25;
+      if (lk >= 3 && typeof piece.y === "number" && piece.y < targetY - 1.25) {
+        releaseSoftDrop();
+        bot.plan = null;
+        bot.nextAt = now + stepDelay(0.45, 24);
+        return "abort";
+      }
       if (typeof piece.y === "number" && piece.y < targetY - 0.08 && !landed) {
         if (stateObj.lastDropY == null || piece.y > stateObj.lastDropY + 0.05) {
           stateObj.lastDropY = piece.y;
@@ -694,30 +718,33 @@
         } else if (now - stateObj.dropAt >= (strictNet ? 1600 : 1200)) {
           releaseSoftDrop();
           bot.plan = null;
+          bot.nextAt = now + stepDelay(0.45, 24);
           return "abort";
         }
         if (!bot.softDropHeld) {
-          game.esm.Push("keydown", { key: "softDrop", subframe: 0.15 });
+          const down = isHuman ? Math.round((0.08 + Math.random() * 0.28) * 100) / 100 : 0.15;
+          game.esm.Push("keydown", { key: "softDrop", subframe: down });
           bot.softDropHeld = true;
           bot.softDropGame = game;
           bot.softDropDownAt = now;
         }
         return "wait";
       }
-      if (bot.softDropHeld && strictNet) {
-        if (now - bot.softDropDownAt < 34 && (piece.locking || 0) < 18) {
+      if (bot.softDropHeld) {
+        const minHold = strictNet ? 34 : 24;
+        if (now - bot.softDropDownAt < minHold && lk < 18) {
           return "wait";
         }
         releaseSoftDrop();
-        const lk = piece.locking || 0;
-        const waitMs =
-          lk >= 22 ? 0 : lk >= 16 ? 34 : Math.max(34, Math.min(52, Math.round(act * 0.38)));
-        if (waitMs > 0) {
-          bot.nextAt = now + waitMs;
-          return "released";
+        if (strictNet || isHuman) {
+          const minWait = strictNet ? 36 : 22;
+          const waitMs =
+            lk >= 22 ? 0 : lk >= 16 ? minWait : Math.max(minWait, Math.min(54, Math.round(act * 0.38)));
+          if (waitMs > 0) {
+            bot.nextAt = now + waitMs;
+            return "released";
+          }
         }
-      } else {
-        releaseSoftDrop();
       }
       return "ready";
     };
@@ -766,7 +793,7 @@
           send(game, [ts.rotKey], isHuman);
           bot.moveStreak = 0;
           bot.pending = { kind: "rotate", at: now, fromR };
-          bot.nextAt = now + stepDelay(0.55, 14);
+          bot.nextAt = now + stepDelay(0.62, 16);
           return;
         }
         ts.phase = "done";
@@ -843,7 +870,7 @@
         bot.moveDir = dir;
         // 1st move: tap/start; 2nd: crisp double-tap; 3rd+: faster ARR slide.
         const mult =
-          bot.moveStreak === 1 ? 0.92 : bot.moveStreak === 2 ? 0.74 : styleCfg.arrFactor;
+          bot.moveStreak === 1 ? 0.95 : bot.moveStreak === 2 ? 0.78 : styleCfg.arrFactor;
         bot.nextAt = now + stepDelay(mult, 11);
       } else {
         bot.nextAt = now + act;
