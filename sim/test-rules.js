@@ -1,0 +1,221 @@
+"use strict";
+
+const assert = require("assert");
+const { getKickTable } = require("../sim_units/rules");
+const { TetrioSimEngine } = require("./engine");
+
+function runRuleTests() {
+  const results = [];
+  const test = (name, fn) => {
+    try {
+      fn();
+      results.push({ name, pass: true });
+    } catch (err) {
+      results.push({ name, pass: false, error: err && err.message ? err.message : String(err) });
+    }
+  };
+
+  test("Spawn height mirrors TETR.IO (~17.98, ceil=18)", () => {
+    const e = new TetrioSimEngine({ seed: 42 });
+    assert.strictEqual(e.falling.x, 4);
+    assert.strictEqual(Math.ceil(e.falling.y), 18);
+    assert(e.falling.y > 17 && e.falling.y < 18.01);
+  });
+
+  test("SRS+ I-piece 0->1 and 1->0 kicks are symmetric", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    assert.deepStrictEqual(getKickTable("i", 0, 1), [
+      [0, 0], [1, 0], [-2, 0], [-2, 1], [1, -2]
+    ]);
+    assert.deepStrictEqual(getKickTable("i", 1, 0), [
+      [0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]
+    ]);
+    e.board[37][3] = "g";
+    e.board[38][3] = "g";
+    e.board[39][3] = "g";
+    e.board[38][4] = "g";
+    e.falling = { type: "i", x: 1, y: 37.98, r: 0, locking: 0, lockResets: 0, lowestRow: 38 };
+    e.board[37][2] = "g";
+    e.board[37][3] = 0;
+    e.board[38][3] = 0;
+    e.board[39][3] = 0;
+    assert.strictEqual(e.rotatePiece(1), true);
+    assert.strictEqual(e.falling.x, 2);
+  });
+
+  test("180-degree kicks (1->3 and 3->1) kick upward in screen coords", () => {
+    const ew = getKickTable("t", 1, 3);
+    const we = getKickTable("t", 3, 1);
+    assert.deepStrictEqual(ew, [[0, 0], [1, 0], [1, -2], [1, -1], [0, -2], [0, -1]]);
+    assert.deepStrictEqual(we, [[0, 0], [-1, 0], [-1, -2], [-1, -1], [0, -2], [0, -1]]);
+    const sn = getKickTable("t", 2, 0);
+    assert.deepStrictEqual(sn, [[0, 0], [0, 1], [-1, -1], [1, -1], [-1, 0], [1, 0]]);
+  });
+
+  test("T-Spin detection requires no fall after rotate & Test-5 TST requires 90-deg rotate", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    for (let c = 0; c < 10; c++) {
+      if (c !== 4) e.board[39][c] = "g";
+      if (c < 3 || c > 5) e.board[38][c] = "g";
+    }
+    e.board[37][3] = "g";
+    e.falling = { type: "t", x: 4, y: 37.98, r: 0, locking: 0, lockResets: 0, lowestRow: 38 };
+    assert.strictEqual(e.rotatePiece(1), true);
+    assert.strictEqual(e.rotatePiece(1), true);
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.tspinDoubles, 1);
+
+    const e2 = new TetrioSimEngine({ seed: 1, gravity: 1.0 });
+    for (let c = 0; c < 10; c++) {
+      if (c !== 4) e2.board[39][c] = "g";
+      if (c < 3 || c > 5) e2.board[38][c] = "g";
+    }
+    e2.falling = { type: "t", x: 4, y: 36.5, r: 1, locking: 0, lockResets: 0, lowestRow: 37 };
+    assert.strictEqual(e2.rotatePiece(1), true);
+    assert.strictEqual(e2.lastActionWasRotate, true);
+    e2.stepFrame(16);
+    assert.strictEqual(e2.lastActionWasRotate, false);
+  });
+
+  test("All-Mini+ detects immobile non-T spin and maintains B2B", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    for (let c = 0; c < 10; c++) {
+      e.board[39][c] = "g";
+      if (c !== 4 && c !== 5) e.board[38][c] = "g";
+    }
+    e.board[37][4] = "g";
+    e.board[37][7] = "g";
+    e.board[36][5] = "g";
+    e.board[36][6] = "g";
+    e.board[39][5] = 0;
+    e.board[37][4] = 0;
+    e.falling = { type: "s", x: 5, y: 37.98, r: 3, locking: 0, lockResets: 0, lowestRow: 38 };
+    assert.strictEqual(e.rotatePiece(1), true);
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.allSpinMinis, 1);
+    assert.strictEqual(e.b2b, 1);
+  });
+
+  test("Perfect Clear adds +5 bonus and keeps B2B", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    for (let c = 0; c < 10; c++) {
+      if (c < 3 || c > 6) e.board[39][c] = "g";
+    }
+    e.falling = { type: "i", x: 4, y: 38.98, r: 0, locking: 0, lockResets: 0, lowestRow: 39 };
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.perfectClears, 1);
+    assert.strictEqual(e.attack, 5);
+    assert.strictEqual(e.b2b, 1);
+  });
+
+  test("Season 2 B2B Surge charges at B2B>=4 and fires 3 waves on normal clear", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    for (let q = 0; q < 5; q++) {
+      for (let r = 36; r < 40; r++) {
+        for (let c = 0; c < 9; c++) e.board[r][c] = "g";
+      }
+      e.falling = { type: "i", x: 8, y: 36.98, r: 1, locking: 0, lockResets: 0, lowestRow: 37 };
+      e.lockPiece(false);
+    }
+    assert.strictEqual(e.b2b, 5);
+    assert.strictEqual(e.surgeCharge, 4);
+
+    e.board[37][0] = "g";
+    for (let r = 38; r < 40; r++) {
+      for (let c = 0; c < 10; c++) {
+        if (c !== 4 && c !== 5) e.board[r][c] = "g";
+      }
+    }
+    e.falling = { type: "o", x: 4, y: 37.98, r: 0, locking: 0, lockResets: 0, lowestRow: 38 };
+    e.drainOutgoingAttacks();
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.surgesFired, 1);
+    assert.strictEqual(e.stats.surgeLines, 4);
+    assert.strictEqual(e.b2b, 0);
+    const packets = e.drainOutgoingAttacks();
+    assert.deepStrictEqual(packets, [2, 2, 1, 1]);
+  });
+
+  test("Combo scaling: Single logarithmic vs Quad multiplier", () => {
+    const e = new TetrioSimEngine({ seed: 1 });
+    for (let i = 0; i < 3; i++) {
+      e.board[38][0] = "g";
+      for (let c = 0; c < 10; c++) {
+        if (c < 3 || c > 6) e.board[39][c] = "g";
+      }
+      e.falling = { type: "i", x: 4, y: 38.98, r: 0, locking: 0, lockResets: 0, lowestRow: 39 };
+      e.lockPiece(false);
+    }
+    assert.strictEqual(e.combo, 3);
+    assert.strictEqual(e.attack, 1);
+
+    e.board[35][0] = "g";
+    for (let r = 36; r < 40; r++) {
+      for (let c = 0; c < 9; c++) e.board[r][c] = "g";
+    }
+    e.falling = { type: "i", x: 8, y: 36.98, r: 1, locking: 0, lockResets: 0, lowestRow: 37 };
+    const before = e.attack;
+    e.lockPiece(false);
+    assert.strictEqual(e.attack - before, 7);
+  });
+
+  test("Garbage queue: 1:1 cancel, 8-line cap, Lock Out, and Clutch Clear", () => {
+    const e = new TetrioSimEngine({ seed: 1, messiness: 0 });
+    e.queueIncomingGarbage(10, 0, 0);
+    e.board[35][0] = "g";
+    for (let r = 36; r < 40; r++) {
+      for (let c = 0; c < 9; c++) e.board[r][c] = "g";
+    }
+    e.falling = { type: "i", x: 8, y: 36.98, r: 1, locking: 0, lockResets: 0, lowestRow: 37 };
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.linesCancelled, 4);
+    assert.strictEqual(e.getPendingGarbageCount(), 6);
+
+    e.queueIncomingGarbage(5, 0, 0);
+    e.falling = { type: "o", x: 4, y: 37.98, r: 0, locking: 0, lockResets: 0, lowestRow: 38 };
+    e.lockPiece(false);
+    assert.strictEqual(e.stats.garbageReceived, 8);
+    assert.strictEqual(e.getPendingGarbageCount(), 3);
+
+    const e2 = new TetrioSimEngine({ seed: 1 });
+    e2.board[19][4] = "g";
+    for (let c = 0; c < 10; c++) {
+      if (c < 3 || c > 6) e2.board[18][c] = "g";
+    }
+    e2.falling = { type: "i", x: 4, y: 17.98, r: 0, locking: 0, lockResets: 0, lowestRow: 18 };
+    e2.lockPiece(false);
+    assert.strictEqual(e2.playing, true);
+    assert.strictEqual(e2.stats.clutchClears, 1);
+
+    const e3 = new TetrioSimEngine({ seed: 1 });
+    e3.board[19][4] = "g";
+    e3.board[19][5] = "g";
+    e3.falling = { type: "o", x: 4, y: 17.98, r: 0, locking: 0, lockResets: 0, lowestRow: 18 };
+    e3.lockPiece(false);
+    assert.strictEqual(e3.playing, false);
+    assert.strictEqual(e3.gameoverreason, "lockout");
+  });
+
+  test("Lock delay resets lockResets when dropping to a new lowest row", () => {
+    const e = new TetrioSimEngine({ seed: 1, gravity: 0.5 });
+    e.board[38][4] = "g";
+    e.falling = { type: "o", x: 4, y: 36.98, r: 0, locking: 10, lockResets: 12, lowestRow: 37 };
+    e.movePiece(2);
+    e.stepFrame(16);
+    assert.strictEqual(e.falling.lowestRow, 38);
+    assert.strictEqual(e.falling.lockResets, 0);
+  });
+
+  let failed = 0;
+  for (const r of results) {
+    if (r.pass) console.log(`  PASS  ${r.name}`);
+    else {
+      failed++;
+      console.error(`  FAIL  ${r.name}: ${r.error}`);
+    }
+  }
+  console.log(`\nRule test summary: ${results.length - failed}/${results.length} passed.`);
+  if (failed > 0) process.exit(1);
+}
+
+module.exports = { runRuleTests };

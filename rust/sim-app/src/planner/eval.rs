@@ -1,0 +1,237 @@
+use super::strategies::{StrategyKind, StrategyScoreArgs, strategy_score_adjust};
+
+pub const MAX_ROWS: usize = 40;
+pub const BOARD_W: usize = 10;
+
+const WT: [f64; 6] = [
+    -4.500158825082766,
+    3.4181268101392694,
+    -3.2178882868487753,
+    -9.348695305445199,
+    -7.899265427351652,
+    -3.3855972247263626,
+];
+
+#[derive(Clone, Copy)]
+pub struct BitBoard {
+    pub rows: [u16; MAX_ROWS],
+    pub h: usize,
+    pub w: usize,
+}
+
+impl BitBoard {
+    pub fn from_bytes(board: &[[u8; BOARD_W]; MAX_ROWS]) -> Self {
+        let mut rows = [0u16; MAX_ROWS];
+        for (r, row) in board.iter().enumerate() {
+            let mut m = 0u16;
+            for (c, &v) in row.iter().enumerate() {
+                if v != 0 {
+                    m |= 1u16 << c;
+                }
+            }
+            rows[r] = m;
+        }
+        Self {
+            rows,
+            h: MAX_ROWS,
+            w: BOARD_W,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, r: usize, c: usize) -> bool {
+        (self.rows[r] >> c) & 1 != 0
+    }
+
+    #[inline]
+    fn set(&mut self, r: usize, c: usize) {
+        self.rows[r] |= 1u16 << c;
+    }
+
+    pub fn fits(&self, cells: &[(i32, i32); 4], x: i32, y: i32) -> bool {
+        let (h, w) = (self.h as i32, self.w as i32);
+        cells.iter().all(|&(cx, cy)| {
+            let (c, r) = (x + cx, y + cy);
+            c >= 0 && c < w && r >= 0 && r < h && !self.get(r as usize, c as usize)
+        })
+    }
+
+    pub fn metrics(&self) -> (i32, i32) {
+        let (mut max_h, mut holes) = (0i32, 0i32);
+        for c in 0..self.w {
+            let mut seen = false;
+            for r in 0..self.h {
+                if self.get(r, c) {
+                    if !seen {
+                        seen = true;
+                        max_h = max_h.max((self.h - r) as i32);
+                    }
+                } else if seen {
+                    holes += 1;
+                }
+            }
+        }
+        (max_h, holes)
+    }
+}
+
+pub(super) struct EvalCtx<'a> {
+    pub strat: StrategyKind,
+    pub tspin: i32,
+    pub b2b: i32,
+    pub piece_upper: &'a str,
+    pub pieces_placed: i32,
+    pub hold_upper: &'a str,
+    pub prev_holes: i32,
+    pub prev_stack_h: i32,
+}
+
+pub(super) struct EvalResult {
+    pub score: f64,
+    pub holes: i32,
+    pub lines_cleared: i32,
+    pub next_board: BitBoard,
+}
+
+pub(super) fn eval_board_inner(
+    board: &BitBoard,
+    cells: &[(i32, i32); 4],
+    x: i32,
+    y: i32,
+    ctx: &EvalCtx<'_>,
+) -> EvalResult {
+    let (h, w) = (board.h, board.w);
+    let mut b = *board;
+    let (mut max_row, mut placed_mask) = (-1i32, 0u32);
+    for &(cx, cy) in cells {
+        let (ax, r) = (x + cx, y + cy);
+        b.set(r as usize, ax as usize);
+        max_row = max_row.max(r);
+        if (0..31).contains(&ax) {
+            placed_mask |= 1u32 << ax;
+        }
+    }
+
+    let full_mask = (1u16 << w) - 1;
+    let (mut full_rows, mut full_len, mut dst) = ([0usize; 4], 0usize, h);
+    let mut a = BitBoard {
+        rows: [0u16; MAX_ROWS],
+        h,
+        w,
+    };
+    for r in (0..h).rev() {
+        if b.rows[r] == full_mask {
+            if full_len < 4 {
+                full_rows[full_len] = r;
+                full_len += 1;
+            }
+        } else {
+            dst -= 1;
+            a.rows[dst] = b.rows[r];
+        }
+    }
+
+    let eroded = if full_len > 0 {
+        cells
+            .iter()
+            .filter(|&&(_, cy)| full_rows[..full_len].contains(&((y + cy) as usize)))
+            .count() as i32
+    } else {
+        0
+    };
+
+    let mut row_trans = 0i32;
+    for r in 0..h {
+        let mut prev = true;
+        for c in 0..w {
+            let cur = a.get(r, c);
+            if cur != prev {
+                row_trans += 1;
+            }
+            prev = cur;
+        }
+        if !prev {
+            row_trans += 1;
+        }
+    }
+
+    let (mut col_trans, mut holes, mut covered_blocks, mut max_h) = (0, 0, 0, 0);
+    let mut col_heights = [0i32; 16];
+    for (c, slot) in col_heights.iter_mut().enumerate().take(w) {
+        let (mut prev, mut above, mut choles, mut ch) = (false, 0, 0, 0);
+        for r in 0..h {
+            let cur = a.get(r, c);
+            if cur != prev {
+                col_trans += 1;
+            }
+            prev = cur;
+            if cur {
+                if above == 0 {
+                    ch = (h - r) as i32;
+                }
+                above += 1;
+            } else if above > 0 {
+                choles += 1;
+            }
+        }
+        if !prev {
+            col_trans += 1;
+        }
+        *slot = ch;
+        max_h = max_h.max(ch);
+        holes += choles;
+        if choles > 0 {
+            covered_blocks += above;
+        }
+    }
+
+    let mut wells = 0i32;
+    for c in 0..w {
+        if ctx.strat.is_well_col(c, w) {
+            continue;
+        }
+        let mut depth = 0i32;
+        for r in 0..h {
+            if !a.get(r, c) && (c == 0 || a.get(r, c - 1)) && (c == w - 1 || a.get(r, c + 1)) {
+                depth += 1;
+                wells += depth;
+            } else {
+                depth = 0;
+            }
+        }
+    }
+
+    let (sh, sw) = ctx.strat.scales();
+    let mut score = WT[0] * (h as i32 - max_row) as f64
+        + WT[1] * f64::from(eroded)
+        + WT[2] * f64::from(row_trans)
+        + WT[3] * f64::from(col_trans)
+        + WT[4] * sh * f64::from(holes)
+        + WT[5] * sw * f64::from(wells);
+
+    let lc = full_len as i32;
+    score += strategy_score_adjust(&StrategyScoreArgs {
+        strat: ctx.strat,
+        board: &a,
+        tspin: ctx.tspin,
+        lc,
+        b2b: ctx.b2b,
+        holes,
+        covered_blocks,
+        max_h,
+        col_heights: &col_heights,
+        placed_mask,
+        piece_upper: ctx.piece_upper,
+        pieces_placed: ctx.pieces_placed,
+        hold_upper: ctx.hold_upper,
+        prev_holes: ctx.prev_holes,
+        prev_stack_h: ctx.prev_stack_h,
+    });
+
+    EvalResult {
+        score,
+        holes,
+        lines_cleared: lc,
+        next_board: a,
+    }
+}

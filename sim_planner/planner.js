@@ -6,8 +6,14 @@ const vm = require("vm");
 const { getPieceDef, getPieceCells } = require("../sim_units/rules");
 
 const ROOT = path.resolve(__dirname, "..");
-const STRATEGIES_SRC = fs.readFileSync(path.join(ROOT, "strategies.js"), "utf8");
-const BOT_SRC = fs.readFileSync(path.join(ROOT, "bot.js"), "utf8");
+
+function loadExtensionSources() {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+  const scripts = manifest.content_scripts[0].js.filter((rel) => !rel.endsWith("hook.js"));
+  return scripts.map((rel) => fs.readFileSync(path.join(ROOT, rel), "utf8"));
+}
+
+const EXTENSION_SOURCES = loadExtensionSources();
 
 function loadBotInternals() {
   const storage = {};
@@ -66,8 +72,9 @@ function loadBotInternals() {
     clearTimeout: () => {}
   });
 
-  vm.runInContext(STRATEGIES_SRC, ctx);
-  vm.runInContext(BOT_SRC, ctx);
+  for (let i = 0; i < EXTENSION_SOURCES.length; i++) {
+    vm.runInContext(EXTENSION_SOURCES[i], ctx);
+  }
   return win.__TA_BOT._internal;
 }
 

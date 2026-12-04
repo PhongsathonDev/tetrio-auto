@@ -1,0 +1,683 @@
+use crate::rules::{JLSTZ_CW_KICKS, Piece};
+
+use super::eval::{BitBoard, EvalCtx, eval_board_inner};
+use super::strategies::StrategyKind;
+
+#[derive(Clone, Copy, Debug)]
+pub struct HumanStyleCfg {
+    pub beam: usize,
+    pub think_min: f64,
+    pub think_max: f64,
+    pub pause_chance: f64,
+    pub pause_min: f64,
+    pub pause_max: f64,
+    pub pre_drop_min: f64,
+    pub pre_drop_max: f64,
+    pub arr_factor: f64,
+    pub temp: f64,
+    pub max_gap: f64,
+    pub slip_chance: f64,
+    pub slip_gap: f64,
+    pub move_first_chance: f64,
+    pub overshoot_chance: f64,
+    pub use180_chance: f64,
+    pub hold_margin_min: f64,
+    pub hold_margin_max: f64,
+}
+
+impl HumanStyleCfg {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "beginner" => Self {
+                beam: 2,
+                think_min: 2.6,
+                think_max: 4.5,
+                pause_chance: 0.16,
+                pause_min: 150.0,
+                pause_max: 420.0,
+                pre_drop_min: 0.85,
+                pre_drop_max: 1.85,
+                arr_factor: 0.82,
+                temp: 8.5,
+                max_gap: 12.5,
+                slip_chance: 0.09,
+                slip_gap: 20.0,
+                move_first_chance: 0.38,
+                overshoot_chance: 0.08,
+                use180_chance: 0.35,
+                hold_margin_min: 34.0,
+                hold_margin_max: 62.0,
+            },
+            "casual" => Self {
+                beam: 3,
+                think_min: 2.0,
+                think_max: 3.6,
+                pause_chance: 0.11,
+                pause_min: 110.0,
+                pause_max: 320.0,
+                pre_drop_min: 0.65,
+                pre_drop_max: 1.5,
+                arr_factor: 0.68,
+                temp: 6.0,
+                max_gap: 9.0,
+                slip_chance: 0.05,
+                slip_gap: 15.0,
+                move_first_chance: 0.35,
+                overshoot_chance: 0.05,
+                use180_chance: 0.55,
+                hold_margin_min: 28.0,
+                hold_margin_max: 52.0,
+            },
+            "pro" => Self {
+                beam: 7,
+                think_min: 1.0,
+                think_max: 1.85,
+                pause_chance: 0.025,
+                pause_min: 45.0,
+                pause_max: 125.0,
+                pre_drop_min: 0.3,
+                pre_drop_max: 0.78,
+                arr_factor: 0.42,
+                temp: 2.2,
+                max_gap: 3.2,
+                slip_chance: 0.008,
+                slip_gap: 6.5,
+                move_first_chance: 0.28,
+                overshoot_chance: 0.01,
+                use180_chance: 0.85,
+                hold_margin_min: 22.0,
+                hold_margin_max: 34.0,
+            },
+            "master" => Self {
+                beam: 8,
+                think_min: 0.75,
+                think_max: 1.35,
+                pause_chance: 0.01,
+                pause_min: 25.0,
+                pause_max: 75.0,
+                pre_drop_min: 0.18,
+                pre_drop_max: 0.48,
+                arr_factor: 0.32,
+                temp: 1.4,
+                max_gap: 1.8,
+                slip_chance: 0.002,
+                slip_gap: 3.5,
+                move_first_chance: 0.22,
+                overshoot_chance: 0.003,
+                use180_chance: 0.95,
+                hold_margin_min: 18.0,
+                hold_margin_max: 28.0,
+            },
+            _ => Self {
+                beam: 5,
+                think_min: 1.45,
+                think_max: 2.7,
+                pause_chance: 0.06,
+                pause_min: 75.0,
+                pause_max: 210.0,
+                pre_drop_min: 0.45,
+                pre_drop_max: 1.1,
+                arr_factor: 0.54,
+                temp: 3.6,
+                max_gap: 5.5,
+                slip_chance: 0.02,
+                slip_gap: 11.0,
+                move_first_chance: 0.32,
+                overshoot_chance: 0.03,
+                use180_chance: 0.7,
+                hold_margin_min: 24.0,
+                hold_margin_max: 42.0,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TCenter {
+    x: i32,
+    y: i32,
+    fx: i32,
+    fy: i32,
+}
+
+fn find_t_center(cells: &[(i32, i32); 4]) -> Option<TCenter> {
+    for i in 0..4 {
+        let (mut dist, mut sx, mut sy) = (0, 0, 0);
+        for j in 0..4 {
+            if i != j {
+                let (dx, dy) = (cells[j].0 - cells[i].0, cells[j].1 - cells[i].1);
+                dist += dx.abs() + dy.abs();
+                sx += dx;
+                sy += dy;
+            }
+        }
+        if dist == 3 {
+            return Some(TCenter {
+                x: cells[i].0,
+                y: cells[i].1,
+                fx: sx,
+                fy: sy,
+            });
+        }
+    }
+    None
+}
+
+fn check_t_spin(board: &BitBoard, c: TCenter, x: i32, y: i32, is_test5: bool) -> i32 {
+    let (h, w, cx, cy) = (board.h as i32, board.w as i32, x + c.x, y + c.y);
+    let solid = |bx: i32, by: i32| {
+        bx < 0 || bx >= w || by >= h || (by >= 0 && board.get(by as usize, bx as usize))
+    };
+    let corners = i32::from(solid(cx - 1, cy - 1))
+        + i32::from(solid(cx + 1, cy - 1))
+        + i32::from(solid(cx - 1, cy + 1))
+        + i32::from(solid(cx + 1, cy + 1));
+    if corners < 3 {
+        return 0;
+    }
+    let (f1, f2) = if c.fx != 0 {
+        (solid(cx + c.fx, cy - 1), solid(cx + c.fx, cy + 1))
+    } else {
+        (solid(cx - 1, cy + c.fy), solid(cx + 1, cy + c.fy))
+    };
+    if (f1 && f2) || is_test5 { 2 } else { 1 }
+}
+
+#[derive(Clone, Copy)]
+pub struct TuckSpec {
+    pub entry_x: i32,
+    pub slide_y: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct TSpinSpec {
+    pub entry_x: i32,
+    pub entry_y: i32,
+    pub slide_x: Option<i32>,
+    pub spin_y: i32,
+    pub from_r: usize,
+    pub rot_key: &'static str,
+    pub tspin: i32,
+}
+
+#[derive(Clone)]
+pub struct PlacementCandidate {
+    pub r: usize,
+    pub x: i32,
+    pub y: i32,
+    pub steps: i32,
+    pub tuck: Option<TuckSpec>,
+    pub tspin: Option<TSpinSpec>,
+    pub tspin_lv: i32,
+    pub holes: i32,
+    pub lines_cleared: i32,
+    pub score1: f64,
+    pub score: f64,
+    pub next_board: BitBoard,
+}
+
+#[inline]
+fn pack_cells_key(x: i32, y: i32, cells: &[(i32, i32); 4], lv: i32) -> u64 {
+    let mut coords = [0u16; 4];
+    for i in 0..4 {
+        let bx = (x + cells[i].0 + 16) as u16;
+        let by = (y + cells[i].1 + 16) as u16;
+        coords[i] = (bx << 7) | by;
+    }
+    coords.sort_unstable();
+    ((coords[0] as u64) << 48)
+        | ((coords[1] as u64) << 32)
+        | ((coords[2] as u64) << 16)
+        | (coords[3] as u64)
+        | ((lv as u64) << 62)
+}
+
+struct SearchCfg<'a> {
+    preferred_r: usize,
+    strat: StrategyKind,
+    allow_tucks: bool,
+    allow_tspin: bool,
+    b2b: i32,
+    pieces_placed: i32,
+    hold_upper: &'a str,
+}
+
+fn find_placements_inner(
+    board: &BitBoard,
+    piece: Piece,
+    cfg: &SearchCfg<'_>,
+) -> Vec<PlacementCandidate> {
+    let (w, prev_m, piece_upper, is_t) = (
+        board.w as i32,
+        board.metrics(),
+        piece.upper(),
+        piece == Piece::T,
+    );
+    let mut list: Vec<PlacementCandidate> = Vec::with_capacity(64);
+    let mut keys: Vec<u64> = Vec::with_capacity(64);
+
+    let mut rec = |r: usize,
+                   x: i32,
+                   y: i32,
+                   cells: &[(i32, i32); 4],
+                   tuck: Option<TuckSpec>,
+                   tspin: Option<TSpinSpec>| {
+        let lv = tspin.map_or(0, |t| t.tspin);
+        let key = pack_cells_key(x, y, cells, lv);
+        let d = (r + 4 - cfg.preferred_r) % 4;
+        let rot_s = if d == 3 { 1 } else { d as i32 };
+        let slide_s = if tspin.and_then(|t| t.slide_x).is_some() {
+            2
+        } else {
+            0
+        };
+        let steps = rot_s
+            + if tuck.is_some() || tspin.is_some() {
+                2 + slide_s
+            } else {
+                0
+            };
+
+        if let Some(pos) = keys.iter().position(|&k| k == key) {
+            if steps < list[pos].steps {
+                let c = &mut list[pos];
+                c.r = r;
+                c.x = x;
+                c.y = y;
+                c.steps = steps;
+                c.tuck = tuck;
+                c.tspin = tspin;
+                c.tspin_lv = lv;
+                c.score = c.score1;
+            }
+        } else {
+            let ctx = EvalCtx {
+                strat: cfg.strat,
+                tspin: lv,
+                b2b: cfg.b2b,
+                piece_upper,
+                pieces_placed: cfg.pieces_placed,
+                hold_upper: cfg.hold_upper,
+                prev_holes: prev_m.1,
+                prev_stack_h: prev_m.0,
+            };
+            let res = eval_board_inner(board, cells, x, y, &ctx);
+            keys.push(key);
+            list.push(PlacementCandidate {
+                r,
+                x,
+                y,
+                steps,
+                tuck,
+                tspin,
+                tspin_lv: lv,
+                holes: res.holes,
+                lines_cleared: res.lines_cleared,
+                score1: res.score,
+                score: res.score,
+                next_board: res.next_board,
+            });
+        }
+    };
+
+    struct RotInfo {
+        cells: [(i32, i32); 4],
+        min_oy: i32,
+        drop_ys: Vec<(i32, i32)>,
+        t_center: Option<TCenter>,
+    }
+    let mut rot_cache = Vec::with_capacity(4);
+    for r in 0..4 {
+        let cells = piece.cells(r);
+        let min_ox = cells.iter().map(|c| c.0).min().unwrap_or(0);
+        let max_ox = cells.iter().map(|c| c.0).max().unwrap_or(0);
+        let min_oy = cells.iter().map(|c| c.1).min().unwrap_or(0);
+        let mut drop_ys = Vec::with_capacity(10);
+        for x in (-min_ox)..=(w - 1 - max_ox) {
+            let mut y = -min_oy;
+            if !board.fits(&cells, x, y) {
+                continue;
+            }
+            while board.fits(&cells, x, y + 1) {
+                y += 1;
+            }
+            drop_ys.push((x, y));
+            rec(r, x, y, &cells, None, None);
+        }
+        if cfg.allow_tucks {
+            for &(ex, dy) in &drop_ys {
+                if dy <= -min_oy {
+                    continue;
+                }
+                for dir in [-1, 1] {
+                    let tx = ex + dir;
+                    if tx < -min_ox || tx > w - 1 - max_ox {
+                        continue;
+                    }
+                    let sty = drop_ys
+                        .iter()
+                        .find(|&&(dx, _)| dx == tx)
+                        .map_or(-1, |&(_, y)| y);
+                    if !board.fits(&cells, ex, dy) || !board.fits(&cells, tx, dy) {
+                        continue;
+                    }
+                    let mut ty = dy;
+                    while board.fits(&cells, tx, ty + 1) {
+                        ty += 1;
+                    }
+                    if ty > sty {
+                        rec(
+                            r,
+                            tx,
+                            ty,
+                            &cells,
+                            Some(TuckSpec {
+                                entry_x: ex,
+                                slide_y: dy,
+                            }),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        rot_cache.push(RotInfo {
+            cells,
+            min_oy,
+            drop_ys,
+            t_center: if is_t { find_t_center(&cells) } else { None },
+        });
+    }
+
+    if cfg.allow_tspin && is_t {
+        for (target_r, target) in rot_cache.iter().enumerate() {
+            let Some(t_tc) = target.t_center else {
+                continue;
+            };
+            for dir in [1i32, -1i32] {
+                let prev_r = (target_r as i32 - dir).rem_euclid(4) as usize;
+                let prev = &rot_cache[prev_r];
+                let Some(p_tc) = prev.t_center else {
+                    continue;
+                };
+                let kicks = if dir == 1 {
+                    JLSTZ_CW_KICKS[prev_r]
+                } else {
+                    JLSTZ_CW_KICKS[target_r].map(|(kx, ky)| (-kx, -ky))
+                };
+                let rot_key = if dir == 1 { "rotateCW" } else { "rotateCCW" };
+
+                let mut try_entry =
+                    |sx: i32, slide_y: i32, ex: i32, ey: i32, slide_x: Option<i32>| {
+                        if ey <= -prev.min_oy {
+                            return;
+                        }
+                        for (k, &(kx, ky)) in kicks.iter().enumerate() {
+                            let (tx, ty) = (ex + p_tc.x + kx - t_tc.x, ey + p_tc.y + ky - t_tc.y);
+                            if !board.fits(&target.cells, tx, ty) {
+                                continue;
+                            }
+                            if !board.fits(&target.cells, tx, ty + 1) {
+                                let lv = check_t_spin(board, t_tc, tx, ty, k == 4);
+                                if lv > 0 {
+                                    rec(
+                                        target_r,
+                                        tx,
+                                        ty,
+                                        &target.cells,
+                                        None,
+                                        Some(TSpinSpec {
+                                            entry_x: sx,
+                                            entry_y: slide_y,
+                                            slide_x,
+                                            spin_y: ey,
+                                            from_r: prev_r,
+                                            rot_key,
+                                            tspin: lv,
+                                        }),
+                                    );
+                                }
+                            }
+                            break;
+                        }
+                    };
+
+                for &(sx, dy) in &prev.drop_ys {
+                    try_entry(sx, dy, sx, dy, None);
+                    if dy <= -prev.min_oy {
+                        continue;
+                    }
+                    for sd in [-1, 1] {
+                        for step in 1..=2 {
+                            let cx = sx + sd * step;
+                            if !board.fits(&prev.cells, cx, dy) {
+                                break;
+                            }
+                            let mut cy = dy;
+                            while board.fits(&prev.cells, cx, cy + 1) && cy - dy < 5 {
+                                cy += 1;
+                            }
+                            if cy - dy < 5 {
+                                try_entry(sx, dy, cx, cy, Some(cx));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    list
+}
+
+fn best_1ply_score(
+    board: &BitBoard,
+    piece: Piece,
+    strat: StrategyKind,
+    allow_ts: bool,
+    b2b: i32,
+    pp: i32,
+    hold: &str,
+) -> f64 {
+    let cfg = SearchCfg {
+        preferred_r: 0,
+        strat,
+        allow_tucks: false,
+        allow_tspin: strat.allow_tspin() && piece == Piece::T && allow_ts,
+        b2b,
+        pieces_placed: if pp >= 0 { pp + 1 } else { -1 },
+        hold_upper: hold,
+    };
+    find_placements_inner(board, piece, &cfg)
+        .into_iter()
+        .map(|c| c.score1)
+        .reduce(f64::max)
+        .unwrap_or(-999.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn choose_placement(
+    board: &BitBoard,
+    piece: Piece,
+    preferred_r: usize,
+    next_type: Option<Piece>,
+    hold_type: Option<Piece>,
+    next_next_type: Option<Piece>,
+    strat: StrategyKind,
+    use_lookahead: bool,
+    allow_tucks: bool,
+    allow_tspin: bool,
+    is_human: bool,
+    style_cfg: &HumanStyleCfg,
+    stack_height: i32,
+    visible_h: i32,
+    b2b: i32,
+    pieces_placed: i32,
+    is_hold_eval: bool,
+    rng: &mut crate::rules::Rng,
+) -> Option<PlacementCandidate> {
+    let base_hold = hold_type.map_or("", Piece::upper);
+    let cfg = SearchCfg {
+        preferred_r,
+        strat,
+        allow_tucks,
+        allow_tspin,
+        b2b,
+        pieces_placed,
+        hold_upper: base_hold,
+    };
+    let mut all = find_placements_inner(board, piece, &cfg);
+    if all.is_empty() {
+        return None;
+    }
+
+    all.sort_by(|a, b| {
+        b.score1
+            .partial_cmp(&a.score1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    if use_lookahead && let Some(next_piece) = next_type {
+        let next_upper = next_piece.upper();
+        let (mut alt_next, mut alt_hold, mut alt_pen, mut alt_cap) =
+            (None, base_hold, 0.0, usize::MAX);
+        if let Some(hp) = hold_type
+            && hp != next_piece
+        {
+            alt_next = Some(hp);
+            alt_hold = next_upper;
+            alt_pen = if strat.allow_tspin() && hp == Piece::T {
+                2.5
+            } else {
+                5.5
+            };
+        } else if !is_hold_eval
+            && hold_type.is_none()
+            && let Some(nnp) = next_next_type
+            && nnp != next_piece
+        {
+            alt_next = Some(nnp);
+            alt_hold = next_upper;
+            alt_pen = 8.5;
+            alt_cap = 3;
+        }
+
+        let base_beam = if is_human { style_cfg.beam } else { 8 };
+        let has_imminent_t = strat.allow_tspin() && (base_hold == "T" || next_upper == "T");
+        let beam = if has_imminent_t || hold_type.is_some() {
+            base_beam + 2
+        } else {
+            base_beam
+        };
+        let limit = beam.min(all.len());
+
+        for (i, c1) in all.iter_mut().take(limit).enumerate() {
+            let lc = c1.lines_cleared;
+            let next_b2b = if lc > 0 {
+                if lc == 4 || c1.tspin_lv > 0 {
+                    b2b + 1
+                } else {
+                    0
+                }
+            } else {
+                b2b
+            };
+            let mut best_2ply = best_1ply_score(
+                &c1.next_board,
+                next_piece,
+                strat,
+                allow_tspin,
+                next_b2b,
+                pieces_placed,
+                base_hold,
+            );
+            if let Some(ap) = alt_next
+                && i < alt_cap
+            {
+                let ab = best_1ply_score(
+                    &c1.next_board,
+                    ap,
+                    strat,
+                    allow_tspin,
+                    next_b2b,
+                    pieces_placed,
+                    alt_hold,
+                ) - alt_pen;
+                if ab > best_2ply {
+                    best_2ply = ab;
+                }
+            }
+            c1.score = c1.score1 + 0.52 * best_2ply;
+        }
+        all.truncate(limit);
+        all.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+
+    if all[0].tuck.is_some()
+        && let Some(idx) = all
+            .iter()
+            .position(|c| c.tuck.is_none() && c.tspin.is_none())
+        && all[0].score - all[idx].score < 6.0
+    {
+        return Some(all.swap_remove(idx));
+    }
+
+    let in_strict_opener = strat.strict_opener() && (0..15).contains(&pieces_placed);
+    if !is_human || all[0].tspin_lv > 0 || in_strict_opener {
+        return Some(all.swap_remove(0));
+    }
+
+    let best_score = all[0].score;
+    let best_holes = all[0].holes;
+    let danger = stack_height >= 10.max(visible_h - 6);
+    let allow_slip = !danger && rng.next_f64() < style_cfg.slip_chance;
+    let gap = if danger {
+        style_cfg.max_gap * 0.45
+    } else if allow_slip {
+        style_cfg.slip_gap
+    } else {
+        style_cfg.max_gap
+    };
+
+    let mut pool: Vec<usize> = Vec::with_capacity(5);
+    for (i, c) in all.iter().enumerate() {
+        if pool.len() >= 5 || best_score - c.score > gap {
+            break;
+        }
+        if !allow_slip && c.holes > best_holes {
+            continue;
+        }
+        if c.tuck.is_some() && i != 0 {
+            continue;
+        }
+        pool.push(i);
+    }
+    if pool.len() <= 1 {
+        return Some(all.swap_remove(0));
+    }
+
+    let temp = if danger {
+        1.2_f64.max(style_cfg.temp * 0.55)
+    } else {
+        style_cfg.temp
+    };
+    let mut total = 0.0;
+    let mut weights = Vec::with_capacity(pool.len());
+    for &idx in &pool {
+        let step_pen = f64::from(all[idx].steps) * 0.35;
+        let w = ((all[idx].score - best_score - step_pen) / temp).exp();
+        weights.push(w);
+        total += w;
+    }
+    let mut roll = rng.next_f64() * total;
+    for (k, &idx) in pool.iter().enumerate() {
+        roll -= weights[k];
+        if roll <= 0.0 {
+            return Some(all.swap_remove(idx));
+        }
+    }
+    Some(all.swap_remove(0))
+}

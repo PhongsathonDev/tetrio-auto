@@ -1,12 +1,19 @@
 {
   "manifest_version": 3,
   "name": "TETR.IO Auto",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Auto-play bot for TETR.IO.",
   "content_scripts": [
     {
       "matches": ["https://tetr.io/*"],
-      "js": ["hook.js", "strategies.js", "bot.js"],
+      "js": [
+        "extension/hook.js",
+        "extension/strategies.js",
+        "extension/config.js",
+        "extension/planner.js",
+        "extension/executor.js",
+        "extension/ui.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false

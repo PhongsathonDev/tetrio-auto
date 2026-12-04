@@ -1,6 +1,6 @@
 # TETR.IO Rules & Technical Reference for AI (`tetrio-auto`)
 
-> เอกสารอ้างอิงกฎกติกา TETR.IO (รวม Season 2+), ฟิสิกส์ของตัวเกม, ตารางหมุนเตะ (SRS / SRS+), ตารางดาเมจ/Combo/Surge และระบบ Garbage เพื่อใช้เป็นแหล่งความจริงในการพัฒนา [strategies.js](strategies.js), [bot.js](bot.js) และ [sim.js](sim.js) โดยไม่ต้องเดา
+> เอกสารอ้างอิงกฎกติกา TETR.IO (รวม Season 2+), ฟิสิกส์ของตัวเกม, ตารางหมุนเตะ (SRS / SRS+), ตารางดาเมจ/Combo/Surge และระบบ Garbage เพื่อใช้เป็นแหล่งความจริงในการพัฒนา [extension/strategies.js](extension/strategies.js), [extension/planner.js](extension/planner.js), [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js) และ `rust/sim-app` โดยไม่ต้องเดา
 
 ---
 
@@ -23,7 +23,7 @@
 ## 2. ระบบหมุนเตะ (SRS / SRS+ / 180° Kicks & Spin Detection)
 
 - **สถานะการหมุน (`r`)**: `0` = Spawn (North), `1` = CW (East), `2` = 180 (South), `3` = CCW (West)
-- **JLSTZ / T Kick Table (Screen coords `y` ลงล่าง, ตรงกับ `bot.js`)**:
+- **JLSTZ / T Kick Table (Screen coords `y` ลงล่าง, ตรงกับ `extension/planner.js`)**:
   - `0 -> 1`: `[0,0], [-1,0], [-1,-1], [0,+2], [-1,+2]`
   - `1 -> 2`: `[0,0], [+1,0], [+1,+1], [0,-2], [+1,-2]`
   - `2 -> 3`: `[0,0], [+1,0], [+1,-1], [0,+2], [+1,+2]`

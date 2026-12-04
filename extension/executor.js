@@ -1,0 +1,751 @@
+/*
+ * TETR.IO Auto - input sender, execution state machine & bot loop
+ *
+ * Loaded after planner.js in the page's MAIN world.
+ * Exposes window.__TA_BOT and sets window.__TA_CORE.executor.
+ */
+(() => {
+  "use strict";
+  if (window.__TA_BOT) return;
+
+  const TA = window.__TA;
+  const core = window.__TA_CORE;
+  if (!TA || !core || !core.planner) return;
+
+  const {
+    MIN_ACT_MS,
+    HUMAN_STYLES,
+    settings,
+    getStrategy,
+    clampActMs,
+    bellRandom,
+    jitterDelay
+  } = core;
+  const { fits, evalBoard, boardMetrics, placements, choosePlacement } = core.planner;
+
+  function send(game, keys, human = false) {
+    if (human && keys.length === 1) {
+      const down = Math.round((0.08 + Math.random() * 0.28) * 100) / 100;
+      const up = Math.min(0.95, Math.round((down + 0.12 + Math.random() * 0.24) * 100) / 100);
+      game.esm.Push("keydown", { key: keys[0], subframe: down });
+      game.esm.Push("keyup", { key: keys[0], subframe: up });
+      return;
+    }
+    // Different subframes keep the events ordered inside one game frame,
+    // exactly like a replay's input stream.
+    let subframe = 0;
+    for (let i = 0; i < keys.length; i++) {
+      subframe = Math.min(0.95, Math.round((subframe + 0.1) * 100) / 100);
+      game.esm.Push("keydown", { key: keys[i], subframe });
+      game.esm.Push("keyup", { key: keys[i], subframe });
+    }
+  }
+
+  const bot = {
+    on: false,
+    game: null,
+    serial: -1,
+    plan: null,
+    dropped: false,
+    droppedAt: 0,
+    holdUsed: -1,
+    pending: null,
+    stuck: 0,
+    nextAt: 0,
+    moveStreak: 0,
+    moveDir: 0,
+    softDropHeld: false,
+    softDropGame: null,
+    combo: 0,
+    b2b: 0,
+    prevLines: 0,
+    pieces: 0,
+    firstAt: 0,
+    lastUI: 0,
+    lastRetry: 0,
+    lastReselect: 0,
+    status: "idle",
+    lastError: null
+  };
+
+  function releaseSoftDrop() {
+    if (bot.softDropHeld && bot.softDropGame && bot.softDropGame.esm) {
+      try {
+        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.9 });
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    bot.softDropHeld = false;
+    bot.softDropGame = null;
+  }
+
+  function resetPieceState() {
+    releaseSoftDrop();
+    bot.plan = null;
+    bot.dropped = false;
+    bot.holdUsed = -1;
+    bot.pending = null;
+    bot.stuck = 0;
+    bot.nextAt = 0;
+    bot.moveStreak = 0;
+    bot.moveDir = 0;
+  }
+
+  function tick() {
+    let game = TA.findGame();
+    const now = performance.now();
+    if (!game) {
+      bot.game = null;
+      bot.status = "waiting for a game";
+      return;
+    }
+
+    // The hook can latch onto a non-local board (tower previews, lobby
+    // ghosts). Rescan for the local one, but not on every 8ms tick.
+    if (
+      game.iom &&
+      typeof game.iom.IsLocal === "function" &&
+      !game.iom.IsLocal() &&
+      now - bot.lastReselect > 400
+    ) {
+      bot.lastReselect = now;
+      const local = TA.findGame(true);
+      if (local && local !== game) game = local;
+    }
+    bot.game = game;
+
+    const S = game.gsm;
+    const online = !!(game.iom && game.iom.socket);
+
+    // "keyboard" = solo/local, "socket" = online. Both drain _events
+    // identically, so esm.Push works for either. "replay" does not.
+    const inputType = game.esm._type;
+    if (inputType !== "keyboard" && inputType !== "socket") {
+      bot.status =
+        inputType === "replay" ? "replay - not controllable" : "input not controllable";
+      resetPieceState();
+      return;
+    }
+
+    // Some online modes (Quick Play / Zenith Tower) own a socket but still
+    // drive the board through local keyboard input. Only socket-driven
+    // games are server-validated, so only those need 1-cell actions.
+    const strictNet = inputType === "socket";
+
+    // Spectating another board has no falling piece of ours; skip so we
+    // do not fight their prediction.
+    if (
+      online &&
+      game.iom &&
+      typeof game.iom.IsLocal === "function" &&
+      !game.iom.IsLocal()
+    ) {
+      bot.status = "spectating";
+      resetPieceState();
+      return;
+    }
+
+    if (!S.playing) {
+      bot.status = S.gameoverreason ? "game over - " + S.gameoverreason : "not playing";
+      resetPieceState();
+      // Online ends in a result screen / lobby, so retrying is manual.
+      if (!online && settings.autoRetry && S.gameoverreason && now - bot.lastRetry > 1600) {
+        const el = document.querySelector("#start_results, [data-id='retry']");
+        if (el && el.offsetParent) {
+          bot.lastRetry = now;
+          el.click();
+        }
+      }
+      return;
+    }
+    if (S.destroyed) {
+      bot.status = "game closed";
+      resetPieceState();
+      return;
+    }
+    if (!bot.on) {
+      bot.status = "ready";
+      return;
+    }
+    if (S.pause) {
+      releaseSoftDrop();
+      bot.status = "paused";
+      return;
+    }
+    if (!S.started) {
+      bot.status = "starting";
+      return;
+    }
+    if (game.fm && typeof game.fm.IsSleep === "function" && game.fm.IsSleep()) {
+      bot.status = "spawning";
+      return;
+    }
+
+    const serial = S.stats ? S.stats.piecesplaced : 0;
+    const totalLines = S.stats ? S.stats.lines : 0;
+    if (serial !== bot.serial) {
+      if (bot.serial === -1 || serial < bot.serial) {
+        bot.firstAt = now;
+        bot.pieces = 0;
+        bot.combo = 0;
+        bot.b2b = 0;
+        bot.prevLines = totalLines;
+      } else {
+        const cleared = Math.max(0, totalLines - bot.prevLines);
+        bot.prevLines = totalLines;
+        if (cleared > 0) {
+          bot.combo++;
+          if (cleared === 4 || (bot.plan && bot.plan.tspin)) {
+            bot.b2b++;
+          } else {
+            bot.b2b = 0;
+          }
+        } else {
+          bot.combo = 0;
+        }
+      }
+      bot.serial = serial;
+      resetPieceState();
+      if (bot.firstAt === 0) bot.firstAt = now;
+    }
+
+    if (bot.dropped) {
+      if (now - bot.droppedAt > 2500) {
+        bot.dropped = false;
+        bot.plan = null;
+      } else {
+        return;
+      }
+    }
+
+    const piece = S.falling;
+    if (!piece) {
+      bot.status = "spawning";
+      return;
+    }
+
+    const isHuman = settings.mode === "human";
+    const styleCfg = HUMAN_STYLES[settings.humanStyle] || HUMAN_STYLES.balanced;
+    const minAct = strictNet ? 34 : MIN_ACT_MS;
+
+    // Socket games are provisioned a few frames ahead and validated by the
+    // server, so keep them slow and wait long for acknowledgement.
+    const act = Math.max(clampActMs(settings.speedMs), minAct);
+
+    const ackTimeout = strictNet ? 500 : 180;
+    // Socket games and human mode send one cell per action. Local-input
+    // bot mode batches horizontally.
+    const maxBatch = strictNet || isHuman ? 1 : 10;
+
+    const stepDelay = (mult = 1, floorMs = 10) => {
+      if (!isHuman) return act;
+      return Math.max(strictNet ? 34 : floorMs, jitterDelay(act * mult, 0.24));
+    };
+
+    if (now < bot.nextAt) return;
+
+    // Wait for the game to acknowledge the previous action before
+    // sending the next one (prevents double moves at low frame rates).
+    if (bot.pending) {
+      const done =
+        bot.pending.kind === "move"
+          ? piece.x !== bot.pending.fromX
+          : piece.r !== bot.pending.fromR;
+      if (!done) {
+        if (now - bot.pending.at < ackTimeout) return;
+        bot.pending = null;
+        bot.stuck++;
+        if (bot.plan && bot.plan.preMoves > 0) {
+          bot.plan.preMoves = 0;
+        }
+        if (bot.stuck > 3) {
+          releaseSoftDrop();
+          send(game, ["hardDrop"], isHuman);
+          bot.dropped = true;
+          bot.droppedAt = now;
+          bot.status = "dropped (stuck)";
+          bot.nextAt = now + stepDelay();
+          return;
+        }
+      } else {
+        bot.pending = null;
+        bot.stuck = 0;
+      }
+    }
+
+    if (!bot.plan) {
+      const visibleH = S.setoptions && S.setoptions.boardheight ? S.setoptions.boardheight : 20;
+      const { stackHeight, holes } = boardMetrics(S.board);
+
+      const strat = getStrategy(settings.strategy);
+      const allowSoftDrop = !strictNet && typeof piece.y === "number";
+      const allowTucks = settings.tucks && allowSoftDrop;
+      const allowTSpin = allowSoftDrop && (settings.tucks || !!strat.allowTSpin);
+      const holdUpper = S.hold ? String(S.hold).toUpperCase() : "";
+      const nextType = S.bag && S.bag.length ? S.bag[0] : null;
+      const nextNextType = S.bag && S.bag.length > 1 ? S.bag[1] : null;
+      const stateCtx = {
+        combo: bot.combo,
+        b2b: bot.b2b,
+        allowTSpin,
+        piecesPlaced: serial,
+        holdUpper,
+        holdType: S.hold || null,
+        nextNextType,
+        prevHoles: holes,
+        prevStackHeight: stackHeight
+      };
+      const best = choosePlacement(
+        game,
+        S.board,
+        piece.type,
+        piece.r,
+        nextType,
+        settings.strategy,
+        settings.lookahead,
+        allowTucks,
+        isHuman,
+        styleCfg,
+        stackHeight,
+        visibleH,
+        stateCtx
+      );
+      if (!best) {
+        bot.status = "no placement";
+        return;
+      }
+
+      if (!S.holdlocked && bot.holdUsed !== serial) {
+        const alt = S.hold || (S.bag && S.bag[0]);
+        let shouldHold = false;
+
+        // Human opening habit: often holds awkward opening S/Z pieces (skip during strict openers).
+        const pUpper = String(piece.type).toUpperCase();
+        const altUpper = alt ? String(alt).toUpperCase() : "";
+        const holdUpperCtx = S.hold ? String(S.hold).toUpperCase() : "";
+        if (
+          isHuman &&
+          !strat.strictOpener &&
+          serial < 2 &&
+          !S.hold &&
+          (pUpper === "S" || pUpper === "Z") &&
+          altUpper &&
+          altUpper !== "S" &&
+          altUpper !== "Z" &&
+          Math.random() < 0.75
+        ) {
+          shouldHold = true;
+        } else if (alt && alt !== piece.type) {
+          const altNextType = S.hold ? (S.bag && S.bag[0]) || null : (S.bag && S.bag[1]) || null;
+          const altNextNextType = S.hold
+            ? (S.bag && S.bag[1]) || null
+            : (S.bag && S.bag[2]) || null;
+          const altBest = choosePlacement(
+            game,
+            S.board,
+            alt,
+            0,
+            altNextType,
+            settings.strategy,
+            settings.lookahead,
+            false,
+            false,
+            styleCfg,
+            stackHeight,
+            visibleH,
+            {
+              ...stateCtx,
+              holdUpper: pUpper,
+              holdType: piece.type,
+              nextNextType: altNextNextType,
+              isHoldEval: true
+            }
+          );
+          if (altBest) {
+            let margin = isHuman
+              ? Math.max(
+                  strictNet ? 45 : 0,
+                  bellRandom(styleCfg.holdMarginMin, styleCfg.holdMarginMax)
+                )
+              : strictNet
+              ? 45
+              : 25;
+            if (typeof strat.holdMarginAdjust === "function") {
+              margin += strat.holdMarginAdjust({
+                pieceUpper: pUpper,
+                holdUpper: holdUpperCtx,
+                altUpper,
+                strategy: settings.strategy,
+                strictNet,
+                isHuman,
+                stackHeight,
+                visibleH,
+                combo: bot.combo,
+                b2b: bot.b2b,
+                piecesPlaced: serial,
+                holes,
+                bestTspinLv: best.tspinLv || 0,
+                altTspinLv: altBest.tspinLv || 0,
+                altLinesCleared: altBest.linesCleared || 0
+              });
+            }
+            if (altBest.score > best.score + margin) {
+              shouldHold = true;
+            }
+          }
+        }
+
+        if (shouldHold) {
+          send(game, ["hold"], isHuman);
+          bot.holdUsed = serial;
+          bot.moveStreak = 0;
+          bot.moveDir = 0;
+          bot.status = "hold";
+          bot.nextAt = now + stepDelay(1.15);
+          return;
+        }
+      }
+
+      const w = S.board && S.board[0] ? S.board[0].length : 10;
+      const dxAbs = Math.abs(best.x - piece.x);
+      const canPreMove =
+        isHuman &&
+        !best.tuck &&
+        !best.tspin &&
+        dxAbs >= 2 &&
+        best.r !== piece.r &&
+        best.x >= 1 &&
+        best.x <= w - 2 &&
+        stackHeight < visibleH - 5 &&
+        Math.random() < styleCfg.moveFirstChance;
+
+      let overshootX = null;
+      if (
+        isHuman &&
+        !best.tuck &&
+        !best.tspin &&
+        !canPreMove &&
+        dxAbs >= 2 &&
+        best.x >= 1 &&
+        best.x <= w - 2 &&
+        Math.random() < styleCfg.overshootChance
+      ) {
+        const dir = best.x > piece.x ? 1 : -1;
+        const candidateX = best.x + dir;
+        const def = game.fm.GetPieceDefinition(piece.type, best.r, true);
+        if (def && def.data) {
+          const cells = def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
+          const pyFloor = Math.max(0, Math.floor(piece.y || 0));
+          const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
+          if (fits(S.board, cells, candidateX, pyFloor) && fits(S.board, cells, candidateX, pyCeil)) {
+            overshootX = candidateX;
+          }
+        }
+      }
+
+      bot.plan = {
+        r: best.r,
+        x: best.x,
+        type: piece.type,
+        serial,
+        preMoves: canPreMove ? 1 : 0,
+        overshootX,
+        tuck: best.tuck
+          ? { entryX: best.tuck.entryX, slideY: best.tuck.slideY, phase: "entry", dropAt: 0 }
+          : null,
+        tspin: best.tspin
+          ? {
+              entryX: best.tspin.entryX,
+              entryY: best.tspin.entryY,
+              slideX: best.tspin.slideX,
+              spinY: best.tspin.spinY,
+              fromR: best.tspin.fromR,
+              rotKey: best.tspin.rotKey,
+              tspin: best.tspin.tspin,
+              phase: "entry",
+              dropAt: 0
+            }
+          : null,
+        preDropPaused: false,
+        use180: !isHuman || Math.random() < styleCfg.use180Chance
+      };
+      bot.status = "playing";
+
+      if (isHuman) {
+        // Human reaction/recognition pause before acting on a newly spawned piece.
+        const heightFactor = 1 + Math.min(0.35, (stackHeight / visibleH) * 0.35);
+        const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
+        let think =
+          act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
+        if (Math.random() < styleCfg.pauseChance) {
+          const pauseScale = Math.min(1.4, Math.max(0.35, act / 55));
+          think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
+        }
+        bot.nextAt = now + Math.max(strictNet ? 34 : 18, think);
+      }
+      return;
+    }
+
+    if (piece.type !== bot.plan.type) {
+      bot.plan = null;
+      return;
+    }
+
+    if (bot.plan.preMoves > 0 && piece.x !== bot.plan.x && piece.r !== bot.plan.r) {
+      const dx = bot.plan.x - piece.x;
+      const dir = dx > 0 ? 1 : -1;
+      const key = dir > 0 ? "moveRight" : "moveLeft";
+      const fromX = piece.x;
+      send(game, [key], true);
+      bot.plan.preMoves--;
+      bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
+      bot.moveDir = dir;
+      bot.pending = { kind: "move", at: now, fromX };
+      bot.nextAt = now + stepDelay(1.0);
+      return;
+    }
+
+    const rotateToward = (targetR) => {
+      const d = (targetR - piece.r + 4) % 4;
+      let keys;
+      if (d === 2) {
+        const allow180 = S.setoptions && S.setoptions.allow180;
+        if (isHuman) {
+          keys = [allow180 && bot.plan.use180 ? "rotate180" : "rotateCW"];
+        } else {
+          keys = allow180 ? ["rotate180"] : ["rotateCW", "rotateCW"];
+        }
+      } else {
+        keys = [d === 1 ? "rotateCW" : "rotateCCW"];
+      }
+      const fromR = piece.r;
+      send(game, keys, isHuman);
+      bot.moveStreak = 0;
+      bot.pending = { kind: "rotate", at: now, fromR };
+      bot.nextAt = now + stepDelay(0.95);
+    };
+
+    const moveTowardX = (targetX, mult = 0.9) => {
+      const dx = targetX - piece.x;
+      const dir = dx > 0 ? 1 : -1;
+      const count = Math.min(Math.abs(dx), maxBatch);
+      const key = dir > 0 ? "moveRight" : "moveLeft";
+      const fromX = piece.x;
+      send(game, new Array(count).fill(key), isHuman);
+      bot.pending = { kind: "move", at: now, fromX };
+      bot.nextAt = now + stepDelay(mult);
+    };
+
+    const softDropTowardY = (targetY, stateObj) => {
+      const landed = piece.locking > 0 && typeof piece.y === "number" && piece.y >= targetY - 1.25;
+      if (typeof piece.y === "number" && piece.y < targetY - 0.08 && !landed) {
+        if (stateObj.lastDropY == null || piece.y > stateObj.lastDropY + 0.05) {
+          stateObj.lastDropY = piece.y;
+          stateObj.dropAt = now;
+        } else if (now - stateObj.dropAt >= 1200) {
+          releaseSoftDrop();
+          bot.plan = null;
+          return "abort";
+        }
+        if (!bot.softDropHeld) {
+          game.esm.Push("keydown", { key: "softDrop", subframe: 0.15 });
+          bot.softDropHeld = true;
+          bot.softDropGame = game;
+        }
+        return "wait";
+      }
+      releaseSoftDrop();
+      return "ready";
+    };
+
+    if (bot.plan.tspin) {
+      const ts = bot.plan.tspin;
+      if (ts.phase === "entry") {
+        if (piece.r !== ts.fromR) {
+          rotateToward(ts.fromR);
+          return;
+        }
+        if (piece.x !== ts.entryX) {
+          moveTowardX(ts.entryX);
+          return;
+        }
+        ts.phase = "drop";
+        ts.dropAt = now;
+        ts.lastDropY = null;
+      }
+      if (ts.phase === "drop") {
+        const res = softDropTowardY(ts.entryY, ts);
+        if (res !== "ready") return;
+        ts.phase = ts.slideX != null && ts.slideX !== ts.entryX ? "slide" : "spin";
+      }
+      if (ts.phase === "slide") {
+        if (piece.x !== ts.slideX) {
+          moveTowardX(ts.slideX);
+          return;
+        }
+        if (ts.spinY != null && ts.spinY > ts.entryY) {
+          ts.phase = "drop2";
+          ts.dropAt = now;
+          ts.lastDropY = null;
+        } else {
+          ts.phase = "spin";
+        }
+      }
+      if (ts.phase === "drop2") {
+        const res = softDropTowardY(ts.spinY, ts);
+        if (res !== "ready") return;
+        ts.phase = "spin";
+      }
+      if (ts.phase === "spin") {
+        if (piece.r !== bot.plan.r) {
+          const fromR = piece.r;
+          send(game, [ts.rotKey], isHuman);
+          bot.moveStreak = 0;
+          bot.pending = { kind: "rotate", at: now, fromR };
+          bot.nextAt = now + stepDelay(0.95);
+          return;
+        }
+        ts.phase = "done";
+      }
+    }
+
+    if (piece.r !== bot.plan.r) {
+      rotateToward(bot.plan.r);
+      return;
+    }
+
+    if (bot.plan.tuck) {
+      const tuck = bot.plan.tuck;
+      if (tuck.phase === "entry") {
+        if (piece.x !== tuck.entryX) {
+          moveTowardX(tuck.entryX);
+          return;
+        }
+        tuck.phase = "drop";
+        tuck.dropAt = now;
+        tuck.lastDropY = null;
+      }
+      if (tuck.phase === "drop") {
+        const res = softDropTowardY(tuck.slideY, tuck);
+        if (res !== "ready") return;
+        tuck.phase = "slide";
+      }
+    }
+
+    if (bot.plan.overshootX != null) {
+      if (piece.x !== bot.plan.overshootX) {
+        const dx = bot.plan.overshootX - piece.x;
+        const dir = dx > 0 ? 1 : -1;
+        const key = dir > 0 ? "moveRight" : "moveLeft";
+        const fromX = piece.x;
+        send(game, [key], true);
+        bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
+        bot.moveDir = dir;
+        bot.pending = { kind: "move", at: now, fromX };
+        bot.nextAt = now + stepDelay(bot.moveStreak >= 3 ? styleCfg.arrFactor : 1.0, 11);
+        return;
+      }
+      bot.plan.overshootX = null;
+    }
+
+    if (piece.x !== bot.plan.x) {
+      const dx = bot.plan.x - piece.x;
+      const dir = dx > 0 ? 1 : -1;
+      const count = Math.min(Math.abs(dx), maxBatch);
+      const key = dir > 0 ? "moveRight" : "moveLeft";
+      const keys = new Array(count).fill(key);
+      const fromX = piece.x;
+      send(game, keys, isHuman);
+      bot.pending = { kind: "move", at: now, fromX };
+      if (isHuman) {
+        bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
+        bot.moveDir = dir;
+        // 1st move: tap/start; 2nd: DAS startup; 3rd+: faster ARR slide.
+        const mult =
+          bot.moveStreak === 1 ? 1.0 : bot.moveStreak === 2 ? 1.08 : styleCfg.arrFactor;
+        bot.nextAt = now + stepDelay(mult, 11);
+      } else {
+        bot.nextAt = now + act;
+      }
+      return;
+    }
+
+    if (isHuman && !bot.plan.preDropPaused) {
+      bot.plan.preDropPaused = true;
+      bot.nextAt = now + stepDelay(bellRandom(styleCfg.preDropMin, styleCfg.preDropMax), 12);
+      return;
+    }
+
+    send(game, ["hardDrop"], isHuman);
+    bot.dropped = true;
+    bot.droppedAt = now;
+    bot.pieces++;
+    bot.status = "playing";
+    bot.nextAt = now + stepDelay(0.95);
+  }
+
+  function loop() {
+    try {
+      tick();
+    } catch (err) {
+      bot.lastError = String(err && err.message ? err.message : err);
+      bot.status = "error - see console";
+      if (!bot._logged) {
+        bot._logged = true;
+        console.error("[TETR.IO Auto]", err);
+      }
+    }
+    try {
+      if (typeof core.onUiTick === "function") core.onUiTick();
+    } catch (err) {
+      /* keep loop alive */
+    }
+    setTimeout(loop, 8);
+  }
+
+  function startBot() {
+    const state = TA.getState();
+    if (state && state.controllable === false) {
+      bot.on = false;
+      bot.status = state.replay ? "replay - not controllable" : "input not controllable";
+      if (typeof core.onUiUpdate === "function") core.onUiUpdate();
+      return;
+    }
+    bot.on = true;
+    bot.firstAt = 0;
+    bot.pieces = 0;
+    bot.serial = -1;
+    bot.lastError = null;
+    bot._logged = false;
+    resetPieceState();
+    bot.status = state ? "ready" : "waiting for a game";
+    if (typeof core.onUiUpdate === "function") core.onUiUpdate();
+  }
+
+  function stopBot() {
+    bot.on = false;
+    bot.status = "stopped";
+    resetPieceState();
+    if (typeof core.onUiUpdate === "function") core.onUiUpdate();
+  }
+
+  core.executor = { startBot, stopBot };
+
+  window.__TA_BOT = {
+    bot,
+    start: startBot,
+    stop: stopBot,
+    get settings() {
+      return core.settings;
+    },
+    _internal: {
+      evalBoard,
+      placements,
+      choosePlacement,
+      boardMetrics
+    }
+  };
+
+  loop();
+})();

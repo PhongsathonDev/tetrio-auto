@@ -1,0 +1,12 @@
+{
+  "name": "tetrio-auto",
+  "version": "1.6.2",
+  "private": true,
+  "description": "Auto-play bot extension and 60 FPS offline simulator for TETR.IO",
+  "scripts": {
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const m=JSON.parse(fs.readFileSync('manifest.json','utf8'));const files=[...m.content_scripts[0].js,'sim.js','sim/engine.js','sim/sandbox.js','sim/duel.js','sim/stats.js','sim/test-rules.js','sim/cli.js','sim_units/rules.js','sim_planner/planner.js'];for(const f of files){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('Syntax & manifest OK ('+files.length+' files)');\"",
+    "test:rules": "node sim.js --test-rules",
+    "sim": "node sim.js",
+    "sim:parity": "node sim.js --strategy hybrid --mode bot --speed 28 --seeds 3 --seed 1000"
+  }
+}

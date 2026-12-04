@@ -1,0 +1,501 @@
+use super::eval::BitBoard;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StrategyKind {
+    Clean,
+    Tetris,
+    TSpin,
+    Tst,
+    Hybrid,
+}
+
+impl StrategyKind {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "tetris" => Self::Tetris,
+            "tspin" => Self::TSpin,
+            "tst" => Self::Tst,
+            "hybrid" => Self::Hybrid,
+            _ => Self::Clean,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Tetris => "tetris",
+            Self::TSpin => "tspin",
+            Self::Tst => "tst",
+            Self::Hybrid => "hybrid",
+        }
+    }
+
+    pub fn allow_tspin(self) -> bool {
+        matches!(self, Self::TSpin | Self::Tst | Self::Hybrid)
+    }
+
+    pub fn strict_opener(self) -> bool {
+        matches!(self, Self::Tst)
+    }
+
+    pub(super) fn is_well_col(self, c: usize, w: usize) -> bool {
+        matches!(self, Self::Tetris | Self::Hybrid) && c == w - 1
+    }
+
+    pub(super) fn scales(self) -> (f64, f64) {
+        match self {
+            Self::Clean => (1.15, 1.0),
+            Self::Tetris => (1.0, 1.0),
+            Self::TSpin => (0.9, 0.8),
+            Self::Tst => (0.82, 0.72),
+            Self::Hybrid => (0.94, 0.85),
+        }
+    }
+}
+
+fn score_tsd_targets(board: &BitBoard, holes: i32, max_base_holes: i32) -> (f64, i32, bool) {
+    let (w, h) = (board.w, board.h);
+    let (mut adj, mut slots, mut bases, mut well_edge) = (0.0, 0, 0, false);
+    for r in 2..h.saturating_sub(1) {
+        for c in 1..w.saturating_sub(1) {
+            if board.get(r, c)
+                || board.get(r, c - 1)
+                || board.get(r, c + 1)
+                || board.get(r + 1, c)
+                || !board.get(r + 1, c - 1)
+                || !board.get(r + 1, c + 1)
+                || (r + 2 < h && !board.get(r + 2, c))
+                || board.get(r - 1, c)
+            {
+                continue;
+            }
+            let (lr, rr) = (board.get(r - 1, c - 1), board.get(r - 1, c + 1));
+            if lr != rr {
+                let oc = if lr { c + 1 } else { c - 1 };
+                if (0..r).all(|ur| !board.get(ur, c) && !board.get(ur, oc)) {
+                    slots += 1;
+                    well_edge |= c >= w - 3;
+                    adj += 52.0 + board.rows[r + 1].count_ones() as f64;
+                    if slots >= 2 {
+                        break;
+                    }
+                }
+            } else if !lr
+                && !rr
+                && holes <= max_base_holes
+                && bases == 0
+                && (0..r)
+                    .all(|ur| !board.get(ur, c - 1) && !board.get(ur, c) && !board.get(ur, c + 1))
+            {
+                bases += 1;
+                adj += 18.0;
+            }
+        }
+        if slots >= 2 {
+            break;
+        }
+    }
+    (adj, slots, well_edge)
+}
+
+fn score_tst_targets(board: &BitBoard) -> f64 {
+    let (w, h) = (board.w as i32, board.h as i32);
+    let mut best = 0.0f64;
+    let solid =
+        |c: i32, r: i32| c < 0 || c >= w || r >= h || (r >= 0 && board.get(r as usize, c as usize));
+    let empty =
+        |c: i32, r: i32| c >= 0 && c < w && r >= 0 && r < h && !board.get(r as usize, c as usize);
+    let sky =
+        |c: i32, mr: i32| c >= 0 && c < w && (0..=mr).all(|ur| !board.get(ur as usize, c as usize));
+    let min_r = board
+        .rows
+        .iter()
+        .enumerate()
+        .take(board.h)
+        .find(|(_, row)| **row != 0)
+        .map_or(h - 1, |(r, _)| r as i32);
+
+    for ty in 4.max(min_r - 1)..(h - 1) {
+        for tx in 1..(w - 1) {
+            if !empty(tx, ty - 1)
+                || !empty(tx, ty)
+                || !empty(tx, ty + 1)
+                || !solid(tx, ty + 2)
+                || !empty(tx, ty - 2)
+            {
+                continue;
+            }
+            for dir in [1i32, -1i32] {
+                let (outer, snout, s1, s2, s3) =
+                    (tx - dir, tx + dir, tx + 2 * dir, tx + 3 * dir, tx + 4 * dir);
+                if snout < 0
+                    || snout >= w
+                    || outer < 0
+                    || outer >= w
+                    || !empty(snout, ty)
+                    || !solid(snout, ty + 1)
+                    || !empty(snout, ty - 2)
+                    || !solid(outer, ty - 1)
+                    || !solid(outer, ty)
+                    || !solid(outer, ty + 1)
+                {
+                    continue;
+                }
+                let (corner, tooth) = (solid(snout, ty - 1), solid(tx, ty - 3));
+                let sl1 = s1 >= 0
+                    && s1 < w
+                    && s2 >= 0
+                    && s2 < w
+                    && empty(s1, ty - 2)
+                    && empty(s2, ty - 2)
+                    && empty(snout, ty - 3)
+                    && empty(s1, ty - 3)
+                    && sky(snout, ty - 3)
+                    && sky(s1, ty - 3)
+                    && sky(s2, ty - 2)
+                    && (solid(s1, ty - 1) || solid(s2, ty - 1) || corner);
+                let sl2 = !sl1
+                    && s2 >= 0
+                    && s2 < w
+                    && s3 >= 0
+                    && s3 < w
+                    && empty(s1, ty - 2)
+                    && empty(s2, ty - 2)
+                    && empty(s3, ty - 2)
+                    && empty(s1, ty - 3)
+                    && empty(s2, ty - 3)
+                    && sky(s1, ty - 3)
+                    && sky(s2, ty - 3)
+                    && sky(s3, ty - 2)
+                    && (solid(s1, ty - 1) || solid(s2, ty - 1) || solid(s3, ty - 1));
+                let can_slide = sl1 || sl2;
+                let u = ty as usize;
+                let rf = (board.rows[u - 1].count_ones()
+                    + board.rows[u].count_ones()
+                    + board.rows[u + 1].count_ones()) as f64;
+                let sc = if corner && tooth && can_slide {
+                    148.0 + rf * 2.2
+                } else if corner && can_slide && sky(tx, ty - 3) {
+                    84.0 + rf * 1.1
+                } else if tooth && empty(snout, ty - 1) && can_slide {
+                    62.0 + rf * 0.8
+                } else if corner && empty(tx, ty - 3) && empty(s1, ty - 2) {
+                    36.0 + rf * 0.5
+                } else {
+                    0.0
+                };
+                best = best.max(sc);
+            }
+        }
+    }
+    best
+}
+
+const DT_FILL: &[i32] = &[
+    0, 0, 9, 1, 0, 9, 3, 0, 9, 4, 0, 8, 5, 0, 8, 6, 0, 7, 7, 0, 7, 8, 0, 6, 9, 0, 6, 0, 1, 9, 1, 1,
+    9, 4, 1, 7, 5, 1, 7, 6, 1, 6, 7, 1, 6, 8, 1, 6, 9, 1, 6, 1, 2, 13, 3, 2, 16, 4, 2, 7, 5, 2, 6,
+    7, 2, 5, 8, 2, 5, 1, 3, 13, 1, 4, 13, 2, 4, 24,
+];
+const DT_EMPTY: &[i32] = &[
+    2, 0, 32, 2, 1, 32, 3, 1, 28, 2, 2, 32, 2, 3, 30, 3, 3, 28, 4, 3, 24, 5, 3, 20, 3, 4, 20, 4, 4,
+    18,
+];
+const CS_FILL: &[i32] = &[
+    0, 0, 8, 1, 0, 12, 3, 0, 12, 4, 0, 7, 5, 0, 7, 6, 0, 6, 7, 0, 6, 8, 0, 6, 9, 0, 6, 0, 1, 8, 1,
+    1, 13, 3, 1, 12, 4, 1, 7, 5, 1, 6, 6, 1, 6, 7, 1, 6, 1, 2, 13, 4, 2, 7, 5, 2, 6, 1, 3, 13, 3,
+    3, 17, 2, 5, 24,
+];
+const CS_EMPTY: &[i32] = &[
+    2, 0, 30, 2, 1, 32, 2, 2, 32, 3, 2, 28, 2, 3, 30, 1, 4, 16, 2, 4, 30, 3, 4, 26, 4, 4, 22, 5, 4,
+    18, 3, 5, 20, 4, 5, 16,
+];
+
+fn score_opener_blueprints(board: &BitBoard) -> f64 {
+    let (w, h) = (board.w as i32, board.h as i32);
+    let eval_bp = |fill: &[i32], empty: &[i32], mirror: bool| -> f64 {
+        let mut s = 0.0;
+        for &[c, rb, wt2] in fill.as_chunks::<3>().0 {
+            let (r, cc) = (h - 1 - rb, if mirror { w - 1 - c } else { c });
+            if r >= 0 && cc >= 0 && cc < w && board.get(r as usize, cc as usize) {
+                s += wt2 as f64 * 0.5;
+            }
+        }
+        for &[c, rb, pen2] in empty.as_chunks::<3>().0 {
+            let (r, cc) = (h - 1 - rb, if mirror { w - 1 - c } else { c });
+            if r >= 0 && cc >= 0 && cc < w && board.get(r as usize, cc as usize) {
+                s -= pen2 as f64 * 0.5;
+            }
+        }
+        s
+    };
+    [
+        eval_bp(DT_FILL, DT_EMPTY, false),
+        eval_bp(DT_FILL, DT_EMPTY, true),
+        eval_bp(CS_FILL, CS_EMPTY, false),
+        eval_bp(CS_FILL, CS_EMPTY, true),
+    ]
+    .into_iter()
+    .fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn score_clear(tspin: i32, lc: i32, b2b: i32, holes: i32, mh: i32, p: &[f64; 10]) -> f64 {
+    let b = if b2b > 0 { 1.0 } else { 0.0 };
+    if tspin == 2 && lc >= 2 {
+        (if lc == 3 { p[1] } else { p[0] }) + b * p[6]
+    } else if tspin == 2 && lc == 1 {
+        p[2] + b * p[7]
+    } else if tspin == 1 && lc >= 1 {
+        p[3]
+    } else if lc == 4 {
+        p[4] + b * p[5]
+    } else if lc > 0 && holes == 0 && mh < p[9] as i32 {
+        p[8]
+    } else {
+        0.0
+    }
+}
+
+pub(super) struct StrategyScoreArgs<'a> {
+    pub strat: StrategyKind,
+    pub board: &'a BitBoard,
+    pub tspin: i32,
+    pub lc: i32,
+    pub b2b: i32,
+    pub holes: i32,
+    pub covered_blocks: i32,
+    pub max_h: i32,
+    pub col_heights: &'a [i32; 16],
+    pub placed_mask: u32,
+    pub piece_upper: &'a str,
+    pub pieces_placed: i32,
+    pub hold_upper: &'a str,
+    pub prev_holes: i32,
+    pub prev_stack_h: i32,
+}
+
+pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
+    let (w, h) = (args.board.w, args.board.h);
+    let placed_in_col = |col: usize| (args.placed_mask & (1u32 << col)) != 0;
+    match args.strat {
+        StrategyKind::Clean => {
+            if args.covered_blocks == 0 {
+                0.0
+            } else {
+                f64::from(args.lc) * 12.0 - f64::from(args.covered_blocks) * 2.2
+            }
+        }
+        StrategyKind::Tetris => {
+            let wc = w - 1;
+            if args.lc == 4 {
+                48.0
+            } else {
+                let mut adj = if args.lc > 0 && args.holes == 0 {
+                    -4.0
+                } else {
+                    0.0
+                };
+                if placed_in_col(wc) {
+                    adj -= if args.holes == 0 { 22.0 } else { 8.0 };
+                }
+                if (0..h).all(|r| !args.board.get(r, wc)) {
+                    adj += 7.0;
+                }
+                adj
+            }
+        }
+        StrategyKind::TSpin => {
+            let p = [85.0, 105.0, 45.0, 20.0, 42.0, 10.0, 15.0, 8.0, -7.0, 13.0];
+            score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+                + score_tsd_targets(args.board, args.holes, 0).0
+        }
+        StrategyKind::Tst => {
+            let emergency = args.max_h >= 15 || (args.holes >= 9 && args.covered_blocks >= 18);
+            let tst_sc = if args.max_h >= 15 {
+                0.0
+            } else {
+                score_tst_targets(args.board)
+            };
+            let pp = args.pieces_placed;
+            let p = [
+                if tst_sc >= 70.0 && (0..16).contains(&pp) {
+                    78.0
+                } else {
+                    106.0
+                },
+                210.0,
+                if (0..18).contains(&pp) { 16.0 } else { 38.0 },
+                14.0,
+                48.0,
+                12.0,
+                if args.lc == 3 { 28.0 } else { 18.0 },
+                8.0,
+                -10.0,
+                13.0,
+            ];
+            let mut adj = score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p);
+            if args.piece_upper == "T" && args.tspin == 0 && (0..12).contains(&pp) {
+                adj -= 28.0;
+            }
+            if emergency && tst_sc < 90.0 {
+                adj += f64::from(args.lc) * 14.0 - f64::from(args.covered_blocks) * 2.1;
+            } else {
+                let tsd_adj = score_tsd_targets(args.board, args.holes, 0).0;
+                adj += tst_sc + tsd_adj * if tst_sc >= 60.0 { 0.45 } else { 0.72 };
+                if (0..14).contains(&pp) && args.max_h <= 11 && args.holes <= 6 {
+                    adj += score_opener_blueprints(args.board)
+                        * 0.85
+                        * 0.3_f64.max(1.0 - f64::from(pp) / 15.0);
+                }
+            }
+            adj
+        }
+        StrategyKind::Hybrid => {
+            let ch = if args.prev_holes >= 0 {
+                args.prev_holes
+            } else {
+                args.holes
+            };
+            let ch_h = if args.prev_stack_h >= 0 {
+                args.prev_stack_h
+            } else {
+                args.max_h
+            };
+            let wc = w - 1;
+            let (tsd_adj, slots, well_edge) = if args.max_h >= 16 {
+                (0.0, 0, false)
+            } else {
+                score_tsd_targets(args.board, args.holes, 1)
+            };
+            if !(slots > 0 && args.holes <= 2 && ch_h < 11) && (ch >= 2 || ch_h >= 11) {
+                let p = [94.0, 115.0, 48.0, 22.0, 58.0, 14.0, 15.0, 8.0, 0.0, 0.0];
+                let mut adj =
+                    score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+                        + f64::from(args.lc) * if ch_h >= 13 { 22.0 } else { 14.0 };
+                if args.prev_holes >= 0 {
+                    if args.holes < ch {
+                        adj += f64::from(ch - args.holes) * 20.0;
+                    } else if args.holes > ch && slots == 0 {
+                        adj -= f64::from(args.holes - ch) * 18.0;
+                    }
+                }
+                if args.covered_blocks > 0 {
+                    adj -= f64::from(args.covered_blocks) * 1.45;
+                }
+                if ch_h < 13 && slots > 0 && args.holes <= ch + 1 {
+                    adj += tsd_adj * 0.65;
+                }
+                adj
+            } else {
+                let p = [110.0, 132.0, 38.0, 18.0, 72.0, 16.0, 18.0, 8.0, -12.0, 11.0];
+                let mut adj =
+                    score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p);
+                if args.col_heights[wc] == 0 {
+                    adj += 12.0;
+                }
+                if placed_in_col(wc) && slots == 0 && args.lc < 4 && args.tspin == 0 {
+                    adj -= if args.holes == 0 { 18.0 } else { 10.0 };
+                }
+                adj += tsd_adj;
+                if slots > 0 && args.holes <= 2 {
+                    if well_edge {
+                        adj += 12.0;
+                    }
+                    if args.hold_upper == "T" {
+                        adj += 20.0;
+                    }
+                }
+                adj
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn hold_margin_adjust(
+    strat: StrategyKind,
+    piece_upper: &str,
+    hold_upper: &str,
+    best_tspin_lv: i32,
+    alt_tspin_lv: i32,
+    alt_lines_cleared: i32,
+    pieces_placed: i32,
+    stack_height: i32,
+    holes: i32,
+) -> f64 {
+    match strat {
+        StrategyKind::Clean => 0.0,
+        StrategyKind::Tetris => {
+            if hold_upper == "I" && alt_lines_cleared == 4 {
+                -14.0
+            } else if hold_upper == "I" {
+                22.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::TSpin => {
+            if best_tspin_lv > 0 {
+                40.0
+            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2 {
+                -18.0
+            } else if hold_upper == "T" {
+                30.0
+            } else if piece_upper == "T" {
+                if hold_upper.is_empty() { -30.0 } else { -20.0 }
+            } else if hold_upper == "I" && alt_lines_cleared == 4 {
+                -12.0
+            } else if hold_upper == "I" {
+                10.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::Tst => {
+            if best_tspin_lv > 0 {
+                45.0
+            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared == 3 {
+                -30.0
+            } else if hold_upper == "T"
+                && alt_tspin_lv == 2
+                && alt_lines_cleared == 2
+                && pieces_placed >= 14
+            {
+                -14.0
+            } else if (0..12).contains(&pieces_placed)
+                && piece_upper == "T"
+                && hold_upper.is_empty()
+            {
+                -55.0
+            } else if hold_upper == "T" {
+                34.0
+            } else if piece_upper == "T" {
+                if hold_upper.is_empty() { -34.0 } else { -22.0 }
+            } else if hold_upper == "I" && alt_lines_cleared == 4 {
+                -10.0
+            } else if hold_upper == "I" {
+                10.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::Hybrid => {
+            if best_tspin_lv > 0 {
+                42.0
+            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2 {
+                -18.0
+            } else if hold_upper == "I" && alt_lines_cleared == 4 {
+                -12.0
+            } else if holes >= 3 || stack_height >= 11 {
+                if hold_upper == "T" { 12.0 } else { 0.0 }
+            } else if hold_upper == "T" {
+                28.0
+            } else if piece_upper == "T" {
+                if hold_upper.is_empty() { -28.0 } else { -18.0 }
+            } else if hold_upper == "I" {
+                18.0
+            } else {
+                0.0
+            }
+        }
+    }
+}

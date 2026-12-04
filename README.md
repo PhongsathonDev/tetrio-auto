@@ -62,12 +62,18 @@ node sim.js --duel hybrid:tetris --seeds 6 --sdf 6 --verbose
 
 ## ไฟล์ในโปรเจกต์
 
-- `manifest.json` — ตั้งค่า Chrome Extension (Manifest V3) โหลดสคริปต์เข้า `MAIN` world
-- `hook.js` — ดักจับ instance เกมของ TETR.IO และสถานะบอร์ด/input (`window.__TA`)
-- `strategies.js` — นิยามกลยุทธ์การวางตัว (`window.__TA_STRATEGIES`) เพิ่ม/แก้ไขกลยุทธ์ได้ในไฟล์เดียว
-- `bot.js` — ค้นหาตำแหน่งวาง (1-ply / 2-ply), Human Style, ระบบส่ง input และ UI panel
-- `sim.js` — ตัวจำลอง TETR.IO แบบ 60 FPS สำหรับทดสอบ offline ก่อนรันจริง
-- `AGENTS.md` — กติกาและข้อกำหนดสำหรับ AI ที่เข้ามาพัฒนา/ทดสอบโปรเจกต์ (ความเร็วปลอดภัยและการอัปเดตเวอร์ชัน)
-- `TETRIO_RULES.md` — คู่มือกฎกติกา TETR.IO (Season 2 Attack/B2B/Surge/Combo/All-Spins, SRS+, Garbage และพิกัด engine) สำหรับให้ AI อ้างอิง
+- `manifest.json` — ตั้งค่า Chrome Extension (Manifest V3) โหลดสคริปต์ใน `extension/` เข้า `MAIN` world
+- `package.json` — สคริปต์กลางสำหรับเช็ก syntax/กฎ (`npm run check`, `npm run test:rules`)
+- `extension/` — โค้ดส่วนขยายแยกตามหน้าที่:
+  - `extension/hook.js` — ดักจับ instance เกมของ TETR.IO และสถานะบอร์ด/input (`window.__TA`)
+  - `extension/strategies.js` — นิยามกลยุทธ์การวางตัว (`window.__TA_STRATEGIES`)
+  - `extension/config.js` — ค่าเริ่มต้น, น้ำหนัก Dellacherie, และโปรไฟล์ `Human Style`
+  - `extension/planner.js` — ประเมินกระดาน, ตารางหมุนเตะ SRS, T-Spin และค้นหา 1-ply / 2-ply
+  - `extension/executor.js` — state machine ส่งปุ่ม (`tick()`), ระบบ Hold และ `window.__TA_BOT`
+  - `extension/ui.js` — panel UI แบบ Shadow DOM และคีย์ลัด
+- `sim.js` + `sim/` — ตัวจำลอง TETR.IO แบบ 60 FPS (`engine.js`, `sandbox.js`, `duel.js`, `stats.js`, `test-rules.js`, `cli.js`)
+- `rust/sim-app/` — ตัวจำลอง Native Rust ความเร็วสูง (โครงสร้าง `planner/{strategies,eval,search}.rs` ตรงกับ `extension/`)
+- `AGENTS.md` — กติกาและข้อกำหนดสำหรับ AI ที่เข้ามาพัฒนา/ทดสอบโปรเจกต์
+- `TETRIO_RULES.md` — คู่มือกฎกติกา TETR.IO (Season 2 Attack/B2B/Surge/Combo/All-Spins, SRS+, Garbage และพิกัด engine)
 - `STRATEGY_SCORES.md` — สรุปคะแนนและผลทดสอบเปรียบเทียบกลยุทธ์ทั้ง 5 ตัว
 - `ROADMAP.md` — แผนพัฒนาต่อยอดและความสามารถถัดไป
