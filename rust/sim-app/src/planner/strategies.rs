@@ -8,6 +8,7 @@ pub enum StrategyKind {
     Tst,
     Hybrid,
     Surge,
+    Stall,
 }
 
 impl StrategyKind {
@@ -18,6 +19,7 @@ impl StrategyKind {
             "tst" => Self::Tst,
             "hybrid" => Self::Hybrid,
             "surge" => Self::Surge,
+            "stall" => Self::Stall,
             _ => Self::Clean,
         }
     }
@@ -30,11 +32,15 @@ impl StrategyKind {
             Self::Tst => "tst",
             Self::Hybrid => "hybrid",
             Self::Surge => "surge",
+            Self::Stall => "stall",
         }
     }
 
     pub fn allow_tspin(self) -> bool {
-        matches!(self, Self::TSpin | Self::Tst | Self::Hybrid | Self::Surge)
+        matches!(
+            self,
+            Self::TSpin | Self::Tst | Self::Hybrid | Self::Surge | Self::Stall
+        )
     }
 
     pub fn strict_opener(self) -> bool {
@@ -53,6 +59,7 @@ impl StrategyKind {
             Self::Tst => (0.82, 0.72),
             Self::Hybrid => (0.94, 0.85),
             Self::Surge => (0.92, 0.84),
+            Self::Stall => (1.18, 1.05),
         }
     }
 }
@@ -264,6 +271,7 @@ pub(super) struct StrategyScoreArgs<'a> {
     pub board: &'a BitBoard,
     pub tspin: i32,
     pub lc: i32,
+    pub combo: i32,
     pub b2b: i32,
     pub holes: i32,
     pub covered_blocks: i32,
@@ -545,6 +553,88 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
                 adj
             }
         }
+        StrategyKind::Stall => {
+            let ch = if args.prev_holes >= 0 {
+                args.prev_holes
+            } else {
+                args.holes
+            };
+            let ch_h = if args.prev_stack_h >= 0 {
+                args.prev_stack_h
+            } else {
+                args.max_h
+            };
+            let emergency = ch_h >= 13 || ch >= 4;
+            let in_counter =
+                !emergency && (ch >= 1 || args.holes >= 1 || ch_h >= 8 || args.max_h >= 9);
+
+            if emergency {
+                let p = [96.0, 118.0, 50.0, 26.0, 74.0, 16.0, 14.0, 8.0, 0.0, 0.0];
+                let mut adj =
+                    score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+                        + f64::from(args.lc) * if ch_h >= 15 { 30.0 } else { 25.0 };
+                if args.prev_holes >= 0 {
+                    if args.holes < ch {
+                        adj += f64::from(ch - args.holes) * 28.0;
+                    } else if args.holes > ch {
+                        adj -= f64::from(args.holes - ch) * 22.0;
+                    }
+                }
+                if args.covered_blocks > 0 {
+                    adj -= f64::from(args.covered_blocks) * 1.75;
+                }
+                if args.lc > 0 && args.combo >= 1 {
+                    adj += f64::from(args.combo.min(6)) * 8.5;
+                }
+                adj
+            } else if in_counter {
+                let (tsd_adj, slots, _) = if args.max_h >= 14 {
+                    (0.0, 0, false)
+                } else {
+                    score_tsd_targets(args.board, args.holes, 1)
+                };
+                let p = [108.0, 124.0, 50.0, 25.0, 72.0, 16.0, 16.0, 8.0, 0.0, 0.0];
+                let mut adj =
+                    score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+                        + f64::from(args.lc) * if ch_h >= 10 { 20.0 } else { 17.0 };
+                if args.prev_holes >= 0 {
+                    if args.holes < ch {
+                        adj += f64::from(ch - args.holes) * 26.0;
+                    } else if args.holes > ch && !(slots > 0 && args.holes <= 2 && ch_h < 10) {
+                        adj -= f64::from(args.holes - ch) * 21.0;
+                    }
+                }
+                if args.covered_blocks > 0 {
+                    adj -= f64::from(args.covered_blocks) * 1.6;
+                }
+                if args.lc > 0 && args.combo >= 1 {
+                    adj += f64::from(args.combo.min(6)) * 8.5;
+                }
+                if ch_h < 11 && slots > 0 && args.holes <= ch + 1 {
+                    adj += tsd_adj * 0.6;
+                }
+                adj
+            } else {
+                // Calm / even-match stall mode: stay ultra-low (height 2-4), hole-free, and non-lethal.
+                let mut adj = 0.0;
+                if args.max_h <= 3 {
+                    adj += 8.0;
+                } else if args.max_h >= 6 {
+                    adj -= f64::from(args.max_h - 5) * 6.0;
+                }
+                if args.lc == 4 || (args.tspin == 2 && args.lc >= 2) {
+                    adj += 14.0;
+                } else if (args.lc == 1 || args.lc == 2) && ch_h >= 3 {
+                    adj += 9.0;
+                } else if args.lc == 3 && ch_h >= 4 {
+                    adj += 7.0;
+                }
+                if args.covered_blocks > 0 {
+                    adj -= f64::from(args.covered_blocks) * 2.2;
+                }
+                adj
+            }
+        }
     }
 }
 
@@ -654,6 +744,27 @@ pub fn hold_margin_adjust(
                 if hold_upper.is_empty() { -26.0 } else { -18.0 }
             } else if hold_upper == "I" {
                 26.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::Stall => {
+            let pressured = holes > 0 || stack_height >= 8;
+            if best_tspin_lv > 0 && pressured {
+                38.0
+            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2 && pressured
+            {
+                -18.0
+            } else if hold_upper == "I" && alt_lines_cleared == 4 && pressured {
+                -16.0
+            } else if holes >= 2 || stack_height >= 9 {
+                0.0
+            } else if hold_upper == "T" {
+                22.0
+            } else if piece_upper == "T" && hold_upper.is_empty() {
+                -20.0
+            } else if hold_upper == "I" {
+                18.0
             } else {
                 0.0
             }

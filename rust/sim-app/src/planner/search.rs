@@ -237,6 +237,7 @@ struct SearchCfg<'a> {
     strat: StrategyKind,
     allow_tucks: bool,
     allow_tspin: bool,
+    combo: i32,
     b2b: i32,
     pieces_placed: i32,
     hold_upper: &'a str,
@@ -294,6 +295,7 @@ fn find_placements_inner(
             let ctx = EvalCtx {
                 strat: cfg.strat,
                 tspin: lv,
+                combo: cfg.combo,
                 b2b: cfg.b2b,
                 piece_upper,
                 pieces_placed: cfg.pieces_placed,
@@ -469,11 +471,13 @@ fn find_placements_inner(
     list
 }
 
+#[allow(clippy::too_many_arguments)]
 fn best_1ply_score(
     board: &BitBoard,
     piece: Piece,
     strat: StrategyKind,
     allow_ts: bool,
+    combo: i32,
     b2b: i32,
     pp: i32,
     hold: &str,
@@ -483,6 +487,7 @@ fn best_1ply_score(
         strat,
         allow_tucks: false,
         allow_tspin: strat.allow_tspin() && piece == Piece::T && allow_ts,
+        combo,
         b2b,
         pieces_placed: if pp >= 0 { pp + 1 } else { -1 },
         hold_upper: hold,
@@ -510,6 +515,7 @@ pub fn choose_placement(
     style_cfg: &HumanStyleCfg,
     stack_height: i32,
     visible_h: i32,
+    combo: i32,
     b2b: i32,
     pieces_placed: i32,
     is_hold_eval: bool,
@@ -521,6 +527,7 @@ pub fn choose_placement(
         strat,
         allow_tucks,
         allow_tspin,
+        combo,
         b2b,
         pieces_placed,
         hold_upper: base_hold,
@@ -572,6 +579,7 @@ pub fn choose_placement(
 
         for (i, c1) in all.iter_mut().take(limit).enumerate() {
             let lc = c1.lines_cleared;
+            let next_combo = if lc > 0 { combo + 1 } else { 0 };
             let next_b2b = if lc > 0 {
                 if lc == 4 || c1.tspin_lv > 0 {
                     b2b + 1
@@ -586,6 +594,7 @@ pub fn choose_placement(
                 next_piece,
                 strat,
                 allow_tspin,
+                next_combo,
                 next_b2b,
                 pieces_placed,
                 base_hold,
@@ -598,6 +607,7 @@ pub fn choose_placement(
                     ap,
                     strat,
                     allow_tspin,
+                    next_combo,
                     next_b2b,
                     pieces_placed,
                     alt_hold,

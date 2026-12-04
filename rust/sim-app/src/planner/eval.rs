@@ -78,6 +78,7 @@ impl BitBoard {
 pub(super) struct EvalCtx<'a> {
     pub strat: StrategyKind,
     pub tspin: i32,
+    pub combo: i32,
     pub b2b: i32,
     pub piece_upper: &'a str,
     pub pieces_placed: i32,
@@ -215,6 +216,7 @@ pub(super) fn eval_board_inner(
         board: &a,
         tspin: ctx.tspin,
         lc,
+        combo: ctx.combo,
         b2b: ctx.b2b,
         holes,
         covered_blocks,

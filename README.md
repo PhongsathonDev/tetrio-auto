@@ -27,7 +27,7 @@
 |---|---|
 | `START (Alt+B)` | เริ่ม / หยุดบอท (`Alt+B`) |
 | `Mode` | `Bot` / `Human` (สลับเร็วด้วย `Alt+M`) พร้อม `Style`: Beginner / Casual / Balanced / Pro / Master |
-| `Strategy` | กลยุทธ์วางตัว: `Clean / Downstack`, `Tetris / B2B`, `T-Spin / B2B`, `TST / Openers`, `TSD Hybrid / Downstack`, `B2B Surge` |
+| `Strategy` | กลยุทธ์วางตัว: `Clean / Downstack`, `Tetris / B2B`, `T-Spin / B2B`, `TST / Openers`, `TSD Hybrid / Downstack`, `B2B Surge`, `Stall / Attrition` |
 | `Speed` | ปรับความเร็วแบบ `ms` ด้วยสไลเดอร์ (6–240 ms) พร้อมปุ่ม `-` / `+` และคีย์ลัด `Alt+[` / `Alt+]` |
 | `2-ply` / `Tucks` | เปิด/ปิด การอ่านชิ้นถัดไปล่วงหน้า 1 ตัว และ การสไลด์เข้าช่องว่างใต้หลังคา |
 | `Retry` | กด AGAIN/RETRY ให้อัตโนมัติเมื่อจบเกม (เฉพาะ solo) |

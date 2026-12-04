@@ -644,6 +644,121 @@
         if (holdUpper === "I") return 26;
         return 0;
       }
+    },
+
+    stall: {
+      label: "Stall / Attrition",
+      allowTSpin: true,
+      weightScale: { holes: 1.18, wells: 1.05 },
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        tspin,
+        combo,
+        b2b,
+        prevHoles,
+        prevStackHeight
+      }) {
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const emergency = curHeight >= 13 || curHoles >= 4;
+        const inCounter =
+          !emergency && (curHoles >= 1 || holes >= 1 || curHeight >= 8 || maxHeight >= 9);
+
+        if (emergency) {
+          let adj = 0;
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 118 : 96) + (b2b > 0 ? 14 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 50 + (b2b > 0 ? 8 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 26;
+          } else if (linesCleared === 4) {
+            adj += 74 + (b2b > 0 ? 16 : 0);
+          }
+
+          adj += linesCleared * (curHeight >= 15 ? 30 : 25);
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 28;
+            else if (holes > curHoles) adj -= (holes - curHoles) * 22;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.75;
+          if (linesCleared > 0 && combo >= 1) adj += Math.min(6, combo) * 8.5;
+          return adj;
+        }
+
+        if (inCounter) {
+          const tsd =
+            maxHeight >= 14
+              ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
+              : scoreTSDTargets(board, w, h, holes, true, 1);
+
+          let adj = 0;
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 124 : 108) + (b2b > 0 ? 16 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 50 + (b2b > 0 ? 8 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 25;
+          } else if (linesCleared === 4) {
+            adj += 72 + (b2b > 0 ? 16 : 0);
+          }
+
+          adj += linesCleared * (curHeight >= 10 ? 20 : 17);
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 26;
+            else if (holes > curHoles && !(tsd.tSlots > 0 && holes <= 2 && curHeight < 10)) {
+              adj -= (holes - curHoles) * 21;
+            }
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.6;
+          if (linesCleared > 0 && combo >= 1) adj += Math.min(6, combo) * 8.5;
+          if (curHeight < 11 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+            adj += tsd.adj * 0.6;
+          }
+          return adj;
+        }
+
+        // Calm / even-match stall mode: stay ultra-low (height 2-4), hole-free, and non-lethal.
+        let adj = 0;
+        if (maxHeight <= 3) adj += 8;
+        else if (maxHeight >= 6) adj -= (maxHeight - 5) * 6;
+
+        if (linesCleared === 4 || (tspin === 2 && linesCleared >= 2)) {
+          adj += 14;
+        } else if ((linesCleared === 1 || linesCleared === 2) && curHeight >= 3) {
+          adj += 9;
+        } else if (linesCleared === 3 && curHeight >= 4) {
+          adj += 7;
+        }
+        if (coveredBlocks > 0) adj -= coveredBlocks * 2.2;
+        return adj;
+      },
+      holdMarginAdjust({
+        pieceUpper,
+        holdUpper,
+        bestTspinLv,
+        altTspinLv,
+        altLinesCleared,
+        stackHeight,
+        holes
+      }) {
+        const hasHoles = typeof holes === "number" && holes > 0;
+        const pressured = hasHoles || stackHeight >= 8;
+        if (bestTspinLv > 0 && pressured) return 38;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2 && pressured) return -18;
+        if (holdUpper === "I" && altLinesCleared === 4 && pressured) return -16;
+        if ((typeof holes === "number" && holes >= 2) || stackHeight >= 9) return 0;
+        if (holdUpper === "T") return 22;
+        if (pieceUpper === "T" && !holdUpper) return -20;
+        if (holdUpper === "I") return 18;
+        return 0;
+      }
     }
   };
 })();

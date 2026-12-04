@@ -572,7 +572,9 @@ fn agg_duel_player(cfg: &BotCfg, runs: &[&RunResult]) -> DuelPlayerAgg {
 }
 
 fn run_duel_suite(opts: &CliOpts) {
-    let all_strats = ["clean", "tetris", "tspin", "tst", "hybrid", "surge"];
+    let all_strats = [
+        "clean", "tetris", "tspin", "tst", "hybrid", "surge", "stall",
+    ];
     let mut pairs: Vec<(String, String)> = Vec::new();
     let duel_spec = opts.duel.as_deref().unwrap_or("hybrid:tetris");
     if duel_spec == "matrix" {
@@ -711,7 +713,9 @@ fn main() {
     }
 
     let strats: Vec<&str> = if opts.strategy == "all" {
-        vec!["clean", "tetris", "tspin", "tst", "hybrid", "surge"]
+        vec![
+            "clean", "tetris", "tspin", "tst", "hybrid", "surge", "stall",
+        ]
     } else {
         vec![opts.strategy.as_str()]
     };

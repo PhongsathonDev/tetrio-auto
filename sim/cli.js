@@ -91,7 +91,7 @@ function runDuelSuite(opts) {
     tucks: opts.tucks,
     maxSimSec: 300
   };
-  const allStrats = ["clean", "tetris", "tspin", "tst", "hybrid", "surge"];
+  const allStrats = ["clean", "tetris", "tspin", "tst", "hybrid", "surge", "stall"];
   const pairs = [];
   if (opts.duel === "matrix") {
     for (let i = 0; i < allStrats.length; i++) {
@@ -197,7 +197,7 @@ function runSuite(opts) {
 
   const strats =
     opts.strategy === "all"
-      ? ["clean", "tetris", "tspin", "tst", "hybrid", "surge"]
+      ? ["clean", "tetris", "tspin", "tst", "hybrid", "surge", "stall"]
       : [opts.strategy];
 
   const mdBaseline = opts.baselineCheck ? loadStrategyScoresBaseline() : null;
