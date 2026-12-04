@@ -24,17 +24,82 @@
   const { fits, evalBoard, boardMetrics, placements, choosePlacement } = core.planner;
 
   const pendingKeyups = new Map();
+  const lastKeyupMap = new Map();
+  let lastPushGame = null;
+  let lastPushFrame = -1;
+  let lastPushTenth = 0;
 
-  function computeHumanDwellMs(key) {
+  function resetInputClock() {
+    lastKeyupMap.clear();
+    lastPushGame = null;
+    lastPushFrame = -1;
+    lastPushTenth = 0;
+  }
+
+  function peekSubframeTenth(game, now) {
+    const esm = game && game.esm;
+    const curFrame = esm && typeof esm._frame === "number" ? esm._frame : null;
+    let tenth;
+    if (
+      esm &&
+      typeof esm._lastFrameTime === "number" &&
+      esm._lastFrameTime > 0 &&
+      esm._frameLength > 0
+    ) {
+      const speed = game.lm && game.lm.H && game.lm.H.playbackSpeed ? game.lm.H.playbackSpeed : 1;
+      const fl = esm._frameLength / speed;
+      const elapsed = Math.max(0, now - esm._lastFrameTime);
+      tenth = Math.floor((elapsed / fl) * 10);
+    } else {
+      const frameMs = 1000 / 60;
+      tenth = Math.floor(((now % frameMs) / frameMs) * 10);
+    }
+    tenth = Math.max(0, Math.min(9, tenth));
+    if (curFrame !== null && lastPushGame === game && lastPushFrame === curFrame && tenth < lastPushTenth) {
+      tenth = lastPushTenth;
+    }
+    return tenth;
+  }
+
+  function pushHumanKey(game, type, key, now) {
+    const esm = game && game.esm;
+    const curFrame = esm && typeof esm._frame === "number" ? esm._frame : null;
+    const tenth = peekSubframeTenth(game, now);
+    const subframe = tenth / 10;
+    if (curFrame !== null) {
+      lastPushGame = game;
+      lastPushFrame = curFrame;
+      lastPushTenth = tenth;
+    }
+    esm.Push(type, { key, subframe });
+    const exactFrame = curFrame !== null ? curFrame + subframe : null;
+    if (type === "keyup") {
+      const act = clampActMs(settings.speedMs);
+      const isMove = key === "moveLeft" || key === "moveRight";
+      const hi = isMove
+        ? Math.min(48, Math.max(28, act * 0.42))
+        : Math.min(58, Math.max(32, act * 0.48));
+      const lo = Math.min(30, hi * 0.68);
+      lastKeyupMap.set(key, {
+        at: now,
+        exactFrame,
+        cooldownMs: bellRandom(lo, hi),
+        minGapFrames: isMove ? 1.8 : 2.0
+      });
+    }
+    return { exactFrame, subframe };
+  }
+
+  function computeHumanDwell(key) {
     const act = clampActMs(settings.speedMs);
     if (key === "moveLeft" || key === "moveRight") {
-      const hi = Math.min(42, Math.max(20, act * 0.42));
-      const lo = Math.min(22, hi * 0.58);
-      return bellRandom(lo, hi);
+      const hi = Math.min(84, Math.max(54, act * 0.72));
+      const lo = Math.min(46, hi * 0.68);
+      return { ms: bellRandom(lo, hi), minFrames: 2.0 };
     }
-    const hi = Math.min(96, Math.max(26, act * 0.85));
-    const lo = Math.min(42, hi * 0.55);
-    return bellRandom(lo, hi);
+    const hi = Math.min(112, Math.max(60, act * 0.95));
+    const lo = Math.min(54, hi * 0.60);
+    return { ms: bellRandom(lo, hi), minFrames: 2.5 };
   }
 
   function flushKeyups(now, forceAll = false) {
@@ -43,15 +108,25 @@
         pendingKeyups.delete(key);
         continue;
       }
-      if (forceAll || now >= entry.releaseAt) {
-        try {
-          const up = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
-          entry.game.esm.Push("keyup", { key, subframe: up });
-        } catch (e) {
-          /* ignore */
+      if (!forceAll) {
+        if (now < entry.releaseAt) continue;
+        if (
+          entry.downExactFrame != null &&
+          entry.game.esm &&
+          typeof entry.game.esm._frame === "number"
+        ) {
+          const curExact = entry.game.esm._frame + peekSubframeTenth(entry.game, now) / 10;
+          if (curExact - entry.downExactFrame < entry.minFrames) continue;
+        } else if (now - entry.downAt < entry.minFrames * (1000 / 60)) {
+          continue;
         }
-        pendingKeyups.delete(key);
       }
+      try {
+        pushHumanKey(entry.game, "keyup", key, now);
+      } catch (e) {
+        /* ignore */
+      }
+      pendingKeyups.delete(key);
     }
   }
 
@@ -59,39 +134,46 @@
     return pendingKeyups.has("moveLeft") || pendingKeyups.has("moveRight");
   }
 
+  function canPressHumanKey(game, key, now) {
+    if (pendingKeyups.has(key)) return false;
+    if ((key === "moveLeft" || key === "moveRight") && hasHeldMoveKey()) return false;
+    const prevUp = lastKeyupMap.get(key);
+    if (!prevUp) return true;
+    if (now - prevUp.at < prevUp.cooldownMs) return false;
+    if (prevUp.exactFrame != null && game && game.esm && typeof game.esm._frame === "number") {
+      const curExact = game.esm._frame + peekSubframeTenth(game, now) / 10;
+      if (curExact - prevUp.exactFrame < prevUp.minGapFrames) return false;
+    } else if (now - prevUp.at < prevUp.minGapFrames * (1000 / 60)) {
+      return false;
+    }
+    return true;
+  }
+
   function send(game, keys, human = false) {
     if (human && keys.length === 1) {
       const key = keys[0];
       const now = performance.now();
-      if (pendingKeyups.has(key)) {
-        const prev = pendingKeyups.get(key);
-        if (prev && prev.game && prev.game.esm) {
-          try {
-            const up = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
-            prev.game.esm.Push("keyup", { key, subframe: up });
-          } catch (e) {
-            /* ignore */
-          }
-        }
-        pendingKeyups.delete(key);
-      }
-      const down = Math.round((0.02 + Math.random() * 0.94) * 100) / 100;
-      game.esm.Push("keydown", { key, subframe: down });
+      if (!canPressHumanKey(game, key, now)) return false;
+      const downInfo = pushHumanKey(game, "keydown", key, now);
+      const dwell = computeHumanDwell(key);
       pendingKeyups.set(key, {
         game,
-        releaseAt: now + computeHumanDwellMs(key),
-        downAt: now
+        releaseAt: now + dwell.ms,
+        downAt: now,
+        downExactFrame: downInfo.exactFrame,
+        minFrames: dwell.minFrames
       });
-      return;
+      return true;
     }
-    // Different subframes keep the events ordered inside one game frame,
-    // exactly like a replay's input stream.
-    let subframe = 0;
+    // Different tenth-frame subframes keep batch events ordered inside Bot mode.
+    let tenth = 0;
     for (let i = 0; i < keys.length; i++) {
-      subframe = Math.min(0.95, Math.round((subframe + 0.1) * 100) / 100);
+      tenth = Math.min(9, tenth + 1);
+      const subframe = tenth / 10;
       game.esm.Push("keydown", { key: keys[i], subframe });
       game.esm.Push("keyup", { key: keys[i], subframe });
     }
+    return true;
   }
 
   const bot = {
@@ -124,11 +206,11 @@
   function releaseSoftDrop() {
     if (bot.softDropHeld && bot.softDropGame && bot.softDropGame.esm) {
       try {
-        const up =
-          settings.mode === "human"
-            ? Math.round((0.02 + Math.random() * 0.94) * 100) / 100
-            : 0.9;
-        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: up });
+        if (settings.mode === "human") {
+          pushHumanKey(bot.softDropGame, "keyup", "softDrop", performance.now());
+        } else {
+          bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.9 });
+        }
       } catch (e) {
         /* ignore */
       }
@@ -207,6 +289,7 @@
       bot.status = S.gameoverreason ? "game over - " + S.gameoverreason : "not playing";
       resetPieceState();
       flushKeyups(now, true);
+      resetInputClock();
       // Online ends in a result screen / lobby, so retrying is manual.
       if (!online && settings.autoRetry && S.gameoverreason && now - bot.lastRetry > 1600) {
         const el = document.querySelector("#start_results, [data-id='retry']");
@@ -221,6 +304,7 @@
       bot.status = "game closed";
       resetPieceState();
       pendingKeyups.clear();
+      resetInputClock();
       return;
     }
     if (!bot.on) {
@@ -457,7 +541,7 @@
         }
 
         if (shouldHold) {
-          send(game, ["hold"], isHuman);
+          if (!send(game, ["hold"], isHuman)) return;
           bot.holdUsed = serial;
           bot.moveStreak = 0;
           bot.moveDir = 0;
@@ -558,7 +642,7 @@
       const dir = dx > 0 ? 1 : -1;
       const key = dir > 0 ? "moveRight" : "moveLeft";
       const fromX = piece.x;
-      send(game, [key], true);
+      if (!send(game, [key], true)) return;
       bot.plan.preMoves--;
       bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
       bot.moveDir = dir;
@@ -580,9 +664,9 @@
       } else {
         keys = [d === 1 ? "rotateCW" : "rotateCCW"];
       }
-      if (isHuman && keys.length === 1 && pendingKeyups.has(keys[0])) return;
+      if (isHuman && keys.length === 1 && !canPressHumanKey(game, keys[0], now)) return;
       const fromR = piece.r;
-      send(game, keys, isHuman);
+      if (!send(game, keys, isHuman)) return;
       bot.moveStreak = 0;
       bot.pending = { kind: "rotate", at: now, fromR };
       bot.nextAt = now + stepDelay(0.95);
@@ -594,8 +678,9 @@
       const dir = dx > 0 ? 1 : -1;
       const count = Math.min(Math.abs(dx), maxBatch);
       const key = dir > 0 ? "moveRight" : "moveLeft";
+      if (isHuman && !canPressHumanKey(game, key, now)) return;
       const fromX = piece.x;
-      send(game, new Array(count).fill(key), isHuman);
+      if (!send(game, new Array(count).fill(key), isHuman)) return;
       bot.pending = { kind: "move", at: now, fromX };
       bot.nextAt = now + stepDelay(mult);
     };
@@ -612,8 +697,12 @@
           return "abort";
         }
         if (!bot.softDropHeld) {
-          const down = isHuman ? Math.round((0.02 + Math.random() * 0.94) * 100) / 100 : 0.15;
-          game.esm.Push("keydown", { key: "softDrop", subframe: down });
+          if (isHuman) {
+            if (!canPressHumanKey(game, "softDrop", now)) return "wait";
+            pushHumanKey(game, "keydown", "softDrop", now);
+          } else {
+            game.esm.Push("keydown", { key: "softDrop", subframe: 0.1 });
+          }
           bot.softDropHeld = true;
           bot.softDropGame = game;
         }
@@ -670,7 +759,7 @@
       if (ts.phase === "spin") {
         if (piece.r !== bot.plan.r) {
           const fromR = piece.r;
-          send(game, [ts.rotKey], isHuman);
+          if (!send(game, [ts.rotKey], isHuman)) return;
           bot.moveStreak = 0;
           bot.pending = { kind: "rotate", at: now, fromR };
           bot.nextAt = now + stepDelay(0.95);
@@ -710,7 +799,7 @@
         const dir = dx > 0 ? 1 : -1;
         const key = dir > 0 ? "moveRight" : "moveLeft";
         const fromX = piece.x;
-        send(game, [key], true);
+        if (!send(game, [key], true)) return;
         bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
         bot.moveDir = dir;
         bot.pending = { kind: "move", at: now, fromX };
@@ -728,7 +817,7 @@
       const key = dir > 0 ? "moveRight" : "moveLeft";
       const keys = new Array(count).fill(key);
       const fromX = piece.x;
-      send(game, keys, isHuman);
+      if (!send(game, keys, isHuman)) return;
       bot.pending = { kind: "move", at: now, fromX };
       if (isHuman) {
         bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
@@ -749,7 +838,7 @@
       return;
     }
 
-    send(game, ["hardDrop"], isHuman);
+    if (!send(game, ["hardDrop"], isHuman)) return;
     bot.dropped = true;
     bot.droppedAt = now;
     bot.pieces++;
@@ -792,6 +881,7 @@
     bot.lastError = null;
     bot._logged = false;
     resetPieceState();
+    resetInputClock();
     bot.status = state ? "ready" : "waiting for a game";
     if (typeof core.onUiUpdate === "function") core.onUiUpdate();
   }
@@ -801,6 +891,7 @@
     bot.status = "stopped";
     resetPieceState();
     flushKeyups(performance.now(), true);
+    resetInputClock();
     if (typeof core.onUiUpdate === "function") core.onUiUpdate();
   }
 

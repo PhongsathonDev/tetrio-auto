@@ -3,6 +3,7 @@
 const assert = require("assert");
 const { getKickTable } = require("../sim_units/rules");
 const { TetrioSimEngine } = require("./engine");
+const { createSandbox } = require("./sandbox");
 
 function runRuleTests() {
   const results = [];
@@ -204,6 +205,78 @@ function runRuleTests() {
     e.stepFrame(16);
     assert.strictEqual(e.falling.lowestRow, 38);
     assert.strictEqual(e.falling.lockResets, 0);
+  });
+
+  test("Human replay input hygiene: quantized subframes, multi-frame dwell & positive re-press gap", () => {
+    const auditStyle = (style, speedMs) => {
+      const e = new TetrioSimEngine({ seed: 42, scenario: "40l", maxPieces: 60 });
+      const events = [];
+      const origPush = e.pushInput.bind(e);
+      e.pushInput = (type, data) => {
+        events.push({ frame: e.simFrame, type, key: data && data.key, subframe: data && data.subframe });
+        return origPush(type, data);
+      };
+      const sb = createSandbox(e, {
+        mode: "human",
+        style,
+        strategy: "clean",
+        speedMs,
+        lookahead: true,
+        tucks: true
+      });
+      let virtualNow = 0;
+      const frameMs = 1000 / 60;
+      while (e.playing && virtualNow < 90000) {
+        virtualNow += frameMs;
+        sb.step(virtualNow);
+      }
+
+      const downs = new Map();
+      const lastUp = new Map();
+      let prevFrame = -1;
+      let prevSub = -1;
+      let count = 0;
+      for (const ev of events) {
+        count++;
+        assert(typeof ev.subframe === "number", "Missing subframe");
+        assert.strictEqual(
+          Math.abs(ev.subframe * 10 - Math.round(ev.subframe * 10)) < 1e-6,
+          true,
+          `Non-tenth subframe ${ev.subframe} on ${ev.key}`
+        );
+        assert(
+          !(ev.frame === prevFrame && ev.subframe < prevSub),
+          `Backward subframe in frame ${ev.frame}: ${ev.subframe} < ${prevSub}`
+        );
+        prevFrame = ev.frame;
+        prevSub = ev.subframe;
+
+        const exact = ev.frame + ev.subframe;
+        if (ev.type === "keydown") {
+          assert(!downs.has(ev.key), `Double keydown on ${ev.key}`);
+          if (lastUp.has(ev.key)) {
+            const gapMs = (exact - lastUp.get(ev.key)) * frameMs;
+            assert(gapMs >= 20, `Too-short re-press gap ${gapMs.toFixed(2)}ms on ${ev.key}`);
+          }
+          downs.set(ev.key, { frame: ev.frame, exact });
+        } else if (ev.type === "keyup") {
+          const d = downs.get(ev.key);
+          assert(d, `Orphan keyup on ${ev.key}`);
+          downs.delete(ev.key);
+          assert(ev.frame > d.frame, `Same-frame down+up on ${ev.key} at frame ${ev.frame}`);
+          const dwellFrames = exact - d.exact;
+          assert(
+            dwellFrames >= 1.99,
+            `Dwell under 2 frames (${dwellFrames.toFixed(2)}) on ${ev.key}`
+          );
+          lastUp.set(ev.key, exact);
+        }
+      }
+      assert(count > 80, `Expected sufficient recorded events, got ${count}`);
+    };
+
+    auditStyle("balanced", 95);
+    auditStyle("pro", 100);
   });
 
   let failed = 0;

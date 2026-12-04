@@ -41,6 +41,8 @@ class TetrioSimEngine {
     this.maxPieces = opts.maxPieces != null ? opts.maxPieces : 160;
     this.areFrames = opts.areFrames || 0;
     this.recordTelemetry = !!opts.recordTelemetry;
+    this.simFrame = 0;
+    this.lastFrameTime = 0;
 
     this.board = Array.from({ length: this.totalRows }, () => Array(this.width).fill(0));
     this.bag = [];
@@ -663,6 +665,8 @@ class TetrioSimEngine {
 
   stepFrame(nowMs) {
     this.nowMs = nowMs;
+    this.simFrame++;
+    this.lastFrameTime = nowMs;
     if (!this.playing || this.pause) return;
 
     while (this.incomingPackets.length && this.incomingPackets[0].at <= nowMs) {
@@ -776,6 +780,9 @@ class TetrioSimEngine {
       esm: {
         _type: self.netType,
         _events: self._events,
+        get _frame() { return self.simFrame; },
+        get _lastFrameTime() { return self.lastFrameTime; },
+        _frameLength: 1000 / 60,
         Push: (kind, payload) => self.pushInput(kind, payload)
       },
       iom: {
