@@ -46,13 +46,12 @@
 
 ---
 
-### 5. กลยุทธ์ใหม่: `B2B Surge` หรือ `4-Wide / Combo`
-- **สถานะ**: `TODO` (Priority: ตามต้องการ)
-- **แนวคิด**:
-  - **`B2B Surge`**: ต่อโซ่ `B2B >= 4` (ผสม Quad + TSD) เพื่อปลดปล่อย **Surge** ใน TETR.IO Season 2 VS พร้อมระบบปล่อยโซ่เมื่อกองสูง
-  - **`4-Wide / Combo`**: ก่อกำแพงเหลือช่องว่าง 4 คอลัมน์แล้วไล่คอมโบต่อเนื่อง (เลือกเล่นแบบ Center หรือ Side 4-Wide)
-- **ไฟล์ที่เกี่ยวข้อง**: [extension/strategies.js](extension/strategies.js), [README.md](README.md), [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
-- **เกณฑ์ผ่าน**: มีชุดทดสอบเปรียบเทียบใน `sim.js` (`40l` + `cheese` + `duel`) และบันทึกคะแนนเทียบใน [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
+### 5. กลยุทธ์ใหม่: `B2B Surge` (`surge`)
+- **สถานะ**: `DONE` *(เพิ่มใน [extension/strategies.js](extension/strategies.js), `rust/sim-app`, และ [sim/cli.js](sim/cli.js) ใน **`v1.9.0`**)*
+- **ผลการปรับปรุง**:
+  - สร้างกลยุทธ์ `B2B Surge` (`surge`) เลี้ยงโซ่ B2B ด้วย `Quad + TSD + TSS` (ป้องกันการตัดโซ่ด้วย Single/Double/Triple และเร่งต่อโซ่ถึง `B2B >= 5` เพื่อชาร์จ Surge) พร้อมระบบควบคุมการปล่อย Surge เมื่อกองสูง/มีหลุมขยะ หรือเมื่อชาร์จเกิน `B2B >= 6..8`
+  - ผลบน [sim.js](sim.js) (`Human / Balanced @ 135 ms`, `v1.9.0`): **`40l` ทำ `APM = 26.59`, `Avg Attack = 42.00`, `Max B2B = 4.00` (อันดับ 1), `Surges = 3 (13 lines)`**, **`cheese` รอด `0/6` (`Avg Attack = 38.33`, `Finesse = 92.42%`)**, **`duel matrix` ชนะ `16-4-0` (`80.0%`)** ได้คะแนนรวมอันดับ 1 (`9.0 / 10`) เทียบกับทุกกลยุทธ์ใน [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
+- **ไฟล์ที่เกี่ยวข้อง**: [extension/strategies.js](extension/strategies.js), `rust/sim-app/src/planner/strategies.rs`, [sim/cli.js](sim/cli.js), [README.md](README.md), [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
 
 ---
 
@@ -72,7 +71,7 @@
 
 ---
 
-## บันทึกอ้างอิงปัจจุบัน (`v1.8.0`)
-- คะแนนกลยุทธ์ทั้ง 5 ตัวล่าสุด: [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
+## บันทึกอ้างอิงปัจจุบัน (`v1.9.0`)
+- คะแนนกลยุทธ์ทั้ง 6 ตัวล่าสุด: [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
 - เครื่องจำลอง 60 FPS: [sim.js](sim.js) / [sim/engine.js](sim/engine.js) และ `rust/sim-app`
 - กติกาการทำงานสำหรับ AI: [AGENTS.md](AGENTS.md)

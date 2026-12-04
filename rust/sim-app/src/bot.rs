@@ -397,6 +397,7 @@ impl BotPlayer {
                             serial,
                             stack_height,
                             holes,
+                            self.b2b,
                         );
                         if alt_best.score > best.score + base_margin + adj {
                             should_hold = true;

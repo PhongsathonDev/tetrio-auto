@@ -572,7 +572,7 @@ fn agg_duel_player(cfg: &BotCfg, runs: &[&RunResult]) -> DuelPlayerAgg {
 }
 
 fn run_duel_suite(opts: &CliOpts) {
-    let all_strats = ["clean", "tetris", "tspin", "tst", "hybrid"];
+    let all_strats = ["clean", "tetris", "tspin", "tst", "hybrid", "surge"];
     let mut pairs: Vec<(String, String)> = Vec::new();
     let duel_spec = opts.duel.as_deref().unwrap_or("hybrid:tetris");
     if duel_spec == "matrix" {
@@ -711,7 +711,7 @@ fn main() {
     }
 
     let strats: Vec<&str> = if opts.strategy == "all" {
-        vec!["clean", "tetris", "tspin", "tst", "hybrid"]
+        vec!["clean", "tetris", "tspin", "tst", "hybrid", "surge"]
     } else {
         vec![opts.strategy.as_str()]
     };
@@ -759,7 +759,7 @@ fn main() {
         let summary = aggregate(strategy, &opts, wall_ms, runs);
         if !opts.json {
             println!(
-                "{{ strategy: '{}', scenario: '{}', mode: '{}', games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, topouts: {}, stuckDrops: {} }}",
+                "{{ strategy: '{}', scenario: '{}', mode: '{}', games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, totalSurges: {}, totalSurgeLines: {}, topouts: {}, stuckDrops: {} }}",
                 summary.strategy,
                 summary.scenario,
                 summary.mode,
@@ -777,6 +777,8 @@ fn main() {
                 summary.total_tss,
                 summary.total_quads,
                 summary.avg_max_b2b,
+                summary.total_surges,
+                summary.total_surge_lines,
                 summary.topouts,
                 summary.stuck_drops
             );
