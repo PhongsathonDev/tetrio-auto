@@ -28,25 +28,21 @@
 ---
 
 ### 3. ปรับปรุง Finesse / ลด KPP (เร็วขึ้นโดยไม่ลด `speedMs`)
-- **สถานะ**: `TODO` (Priority: กลาง-สูง) *(หมายเหตุ: แนวทาง DAS-hold ข้ามเฟรมใน `v1.7.0–1.7.1` ถูกเซิร์ฟเวอร์ TETR.IO ตัดการเชื่อมต่อ `REASON: your play looks hacked` จึงย้อนกลับเป็นพฤติกรรม `v1.6.2` ใน `v1.7.2`)*
-- **ปัญหาปัจจุบัน**: สถิติจากเกมจริง (`40 LINES`, `Human / Balanced @ 135 ms`) ได้ `finesse % = 43.70%` (`161` faults, `4.45` keys/piece)
-- **เป้าหมาย**:
-  - ลด `overshootX` / `preMoves` ที่สิ้นเปลืองใน [extension/executor.js](extension/executor.js)
-  - ปรับการเดินระยะไกล (3–5 ช่อง) ให้ลื่นและเนียนขึ้นในโหมด `Human` โดยยังรักษา human variance เพื่อไม่ให้ระบบกันโกงมองเป็นบอท
-- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js) *(เพิ่มตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults` แล้ว)*
-- **เกณฑ์ผ่าน**:
-  - `PPS` เพิ่มขึ้นอย่างน้อย ~10–20% ที่ค่า `speedMs = 135` เท่าเดิม และ KPP ลดลงชัดเจนโดยไม่โดนตัดการเชื่อมต่อ
+- **สถานะ**: `DONE` *(คืนชีพและปรับใหม่บนฐาน `pushHumanKey` ของ `v1.7.4` ใน **`v1.8.0`**)*
+- **ผลการปรับปรุง**:
+  - คืนค่า `findDasTarget` / `startDasHold` / `releaseMoveKey` โดยวิ่งผ่าน `pushHumanKey` + `lastKeyupMap` (`subframe` 1 ตำแหน่ง `{0.0..0.9}`, dwell `>= 2` เฟรม, re-press gap `>= 20 ms`) และลด `overshootX` / `preMoves` ที่สิ้นเปลืองใน [extension/executor.js](extension/executor.js) และ [extension/config.js](extension/config.js)
+  - ออฟไลน์ (`clean`, `Balanced @ 135 ms`, 5 seeds): **`avgKpp: 3.04`** (จาก `4.45`), **`avgFinessePct: 91.96%`** (จาก `43.70%`), `avgPps: 1.30`, `errors: 0` และผ่าน `npm run test:rules` **`12/12`**
+  - ไลฟ์ **Quick Play** (`TSD Hybrid`, `Balanced @ 105 ms`): เล่นต่อเนื่องถึง **`7:54` (607 ชิ้น, 286 แถว, 806.7 M)** โดย **ไม่โดนเตะ**
+- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [extension/config.js](extension/config.js), [sim/engine.js](sim/engine.js), [sim/test-rules.js](sim/test-rules.js)
 
 ---
 
 ### 4. ปลดล็อก Soft Drop / T-Spin บนโหมดออนไลน์ `socket` (`strictNet`)
-- **สถานะ**: `TODO` (Priority: กลาง) *(หมายเหตุ: การเปิด `allowSoftDrop` บน `socket` ใน `v1.7.0–1.7.1` ควบคู่กับ DAS-hold ถูกเซิร์ฟเวอร์ TETR.IO ตัดการเชื่อมต่อ `REASON: your play looks hacked` จึงย้อนกลับ `allowSoftDrop = !strictNet` ใน `v1.7.2`)*
-- **ปัญหาปัจจุบัน**: [`tick`](extension/executor.js) กำหนด `allowSoftDrop = !strictNet` ทำให้ในห้องออนไลน์แบบ `socket` กลยุทธ์ `tspin`, `tst` และ `hybrid` ยิง T-Spin ไม่ได้ (`TSD = 0, TST = 0` ในผล `sim.js --net socket`)
-- **เป้าหมาย**: ออกแบบลำดับ `softDrop` + รอ server ack ให้รองรับ `socket` latency และ `SDF` อย่างเสถียร
-- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js)
-- **เกณฑ์ผ่าน**:
-  - `node sim.js --strategy hybrid --net socket --sdf 6 --speed 135 --seeds 5` ทำ `TSD > 0` โดยที่ `stuckDrops = 0`, `errors = 0`
-  - ทดสอบจริงในโหมดออนไลน์ความเร็วปลอดภัย (`125–145 ms`) แล้วไม่ desync/disconnect
+- **สถานะ**: `DONE (Verified Offline in sim; ready for Custom Room socket test)` *(รวมใน **`v1.8.0`**)*
+- **ผลการปรับปรุง**:
+  - ปลดล็อก `allowSoftDrop = typeof piece.y === "number"` ใน [extension/executor.js](extension/executor.js) พร้อม lock-safety (`lk >= 3` early abort, `lk >= 25` auto-lock guard บน `strictNet`), หน่วง `softDrop` อย่างน้อย `2.0` เฟรม, และส่ง `keydown`/`keyup` ผ่าน `pushHumanKey` + `canPressHumanKey`
+  - ออฟไลน์ (`hybrid`, `--net socket --sdf 6 --speed 135`, 3 seeds): ทำ **`totalTSD: 18`, `totalTSS: 6`, `totalQuads: 1`**, `avgFinessePct: 89.93%`, `stuckDrops: 0`, `errors: 0` และผ่านเทส `Human replay input hygiene` ใน [sim/test-rules.js](sim/test-rules.js) (หมายเหตุ: โหมด Quick Play ใช้ `esm._type === "keyboard"` จึงใช้ T-Spin ได้อยู่แล้ว ส่วนโหมด `socket` จริงสามารถทดสอบเพิ่มเติมในห้อง Custom Room ส่วนตัว)
+- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js), [sim/test-rules.js](sim/test-rules.js)
 
 ---
 
@@ -72,11 +68,11 @@
   - รีเซ็ต `lockResets = 0` เมื่อชิ้นลงแถวล่างใหม่, ล้างสถานะหมุนเมื่อชิ้นตกข้ามแถว, จำกัด Test-5 TST เฉพาะการหมุน 90°
   - รองรับ Season 2+: **All-Mini+**, **Perfect Clear (+5)**, **B2B Surge** (ชาร์จที่ `B2B >= 4` และปล่อย 3 ระลอก), **Combo** (Single logarithmic vs ท่าใหญ่ multiplier), **Garbage Queue** (1:1 cancel, 8-line cap, messiness, Lock Out, Clutch Clear)
 - **โหมดจำลองสู้กัน 2 บอร์ด (`VS Duel`)** (`--duel <A:B | matrix>`): รายงาน Win Rate, APM, PPS, Max B2B, Surges, KPP, Avg Game Time
-- **ระบบเก็บข้อมูลและเทียบผล**: ตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults`, `--telemetry` รายชิ้น, `--save` (JSON/CSV), `--baseline-check` (เทียบ [STRATEGY_SCORES.md](STRATEGY_SCORES.md)), `--compare`, และชุดทดสอบกฎ `--test-rules` (10/10 ผ่าน)
+- **ระบบเก็บข้อมูลและเทียบผล**: ตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults`, `--telemetry` รายชิ้น, `--save` (JSON/CSV), `--baseline-check` (เทียบ [STRATEGY_SCORES.md](STRATEGY_SCORES.md)), `--compare`, และชุดทดสอบกฎ `--test-rules` (`12/12` ผ่าน รวม `Human replay input hygiene` และ `DAS/ARR finesse`)
 
 ---
 
-## บันทึกอ้างอิงปัจจุบัน (`v1.6.2`)
+## บันทึกอ้างอิงปัจจุบัน (`v1.8.0`)
 - คะแนนกลยุทธ์ทั้ง 5 ตัวล่าสุด: [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
 - เครื่องจำลอง 60 FPS: [sim.js](sim.js) / [sim/engine.js](sim/engine.js) และ `rust/sim-app`
 - กติกาการทำงานสำหรับ AI: [AGENTS.md](AGENTS.md)

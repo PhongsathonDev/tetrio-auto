@@ -208,8 +208,14 @@ function runRuleTests() {
   });
 
   test("Human replay input hygiene: quantized subframes, multi-frame dwell & positive re-press gap", () => {
-    const auditStyle = (style, speedMs) => {
-      const e = new TetrioSimEngine({ seed: 42, scenario: "40l", maxPieces: 60 });
+    const auditStyle = (opts) => {
+      const e = new TetrioSimEngine({
+        seed: 42,
+        scenario: "40l",
+        maxPieces: opts.maxPieces || 60,
+        net: opts.net || "keyboard",
+        sdf: opts.sdf != null ? opts.sdf : 6
+      });
       const events = [];
       const origPush = e.pushInput.bind(e);
       e.pushInput = (type, data) => {
@@ -218,15 +224,15 @@ function runRuleTests() {
       };
       const sb = createSandbox(e, {
         mode: "human",
-        style,
-        strategy: "clean",
-        speedMs,
+        style: opts.style,
+        strategy: opts.strategy || "clean",
+        speedMs: opts.speedMs,
         lookahead: true,
         tucks: true
       });
       let virtualNow = 0;
       const frameMs = 1000 / 60;
-      while (e.playing && virtualNow < 90000) {
+      while (e.playing && virtualNow < 120000) {
         virtualNow += frameMs;
         sb.step(virtualNow);
       }
@@ -273,10 +279,28 @@ function runRuleTests() {
         }
       }
       assert(count > 80, `Expected sufficient recorded events, got ${count}`);
+      return e;
     };
 
-    auditStyle("balanced", 95);
-    auditStyle("pro", 100);
+    auditStyle({ style: "balanced", speedMs: 95 });
+    auditStyle({ style: "pro", speedMs: 100 });
+    auditStyle({ style: "balanced", strategy: "hybrid", net: "socket", sdf: 6, speedMs: 120, maxPieces: 80 });
+  });
+
+  test("DAS/ARR finesse: holding moveLeft reaches wall with 1 key and 0 faults", () => {
+    const e = new TetrioSimEngine({ seed: 1, dasMs: 133, arrMs: 33 });
+    e.falling = { type: "o", x: 4, y: 17.98, r: 0, locking: 0, lockResets: 0, lowestRow: 18 };
+    e.pushInput("keydown", { key: "moveLeft", subframe: 0.2 });
+    let t = 0;
+    for (let i = 0; i < 20; i++) {
+      t += 1000 / 60;
+      e.stepFrame(t);
+    }
+    e.pushInput("keyup", { key: "moveLeft", subframe: 0.5 });
+    e.pushInput("keydown", { key: "hardDrop", subframe: 0.7 });
+    e.stepFrame(t + 1000 / 60);
+    assert.strictEqual(e.stats.moveKeys, 1);
+    assert.strictEqual(e.stats.finesseFaults, 0);
   });
 
   let failed = 0;

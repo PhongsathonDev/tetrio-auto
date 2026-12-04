@@ -28,6 +28,8 @@ class TetrioSimEngine {
     this.buffer = opts.boardBuffer || 20;
     this.totalRows = this.height + this.buffer;
     this.sdf = opts.sdf != null ? opts.sdf : 6;
+    this.dasMs = opts.dasMs != null ? opts.dasMs : 133;
+    this.arrMs = opts.arrMs != null ? opts.arrMs : 33;
     this.allow180 = opts.allow180 !== false;
     this.allMiniPlus = opts.allMiniPlus !== false;
     this.gravity = opts.gravity != null ? opts.gravity : 0.02;
@@ -51,6 +53,9 @@ class TetrioSimEngine {
     this.falling = null;
     this.sleepFrames = 0;
     this.softDropHeld = false;
+    this.moveHeldDir = 0;
+    this.moveHoldMs = 0;
+    this.arrAccumMs = 0;
     this.lastActionWasRotate = false;
     this.lastRotateWas90 = false;
     this.lastKickIndex = 0;
@@ -613,6 +618,9 @@ class TetrioSimEngine {
 
     this.falling = null;
     this.softDropHeld = false;
+    this.moveHeldDir = 0;
+    this.moveHoldMs = 0;
+    this.arrAccumMs = 0;
 
     if (this.targetLines > 0 && this.stats.lines >= this.targetLines) {
       this.playing = false;
@@ -695,15 +703,46 @@ class TetrioSimEngine {
           this.softDropHeld = ev.kind === "keydown";
           continue;
         }
+        if (ev.key === "moveLeft" || ev.key === "moveRight") {
+          const dir = ev.key === "moveLeft" ? -1 : 1;
+          if (ev.kind === "keydown") {
+            if (this.moveHeldDir !== dir) {
+              this.recordKeyPress(ev.key);
+              this.movePiece(dir);
+              this.moveHeldDir = dir;
+              this.moveHoldMs = 0;
+              this.arrAccumMs = 0;
+            }
+          } else if (this.moveHeldDir === dir) {
+            this.moveHeldDir = 0;
+            this.moveHoldMs = 0;
+            this.arrAccumMs = 0;
+          }
+          continue;
+        }
         if (ev.kind !== "keydown") continue;
         this.recordKeyPress(ev.key);
-        if (ev.key === "moveLeft") this.movePiece(-1);
-        else if (ev.key === "moveRight") this.movePiece(1);
-        else if (ev.key === "rotateCW") this.rotatePiece(1);
+        if (ev.key === "rotateCW") this.rotatePiece(1);
         else if (ev.key === "rotateCCW") this.rotatePiece(-1);
         else if (ev.key === "rotate180" && this.allow180) this.rotatePiece(2);
         else if (ev.key === "hold") this.doHold();
         else if (ev.key === "hardDrop") this.lockPiece(true);
+      }
+    }
+
+    if (this.falling && this.moveHeldDir !== 0) {
+      const frameDt = 1000 / 60;
+      this.moveHoldMs += frameDt;
+      if (this.moveHoldMs >= this.dasMs) {
+        if (this.arrMs <= 0) {
+          while (this.movePiece(this.moveHeldDir)) {}
+        } else {
+          this.arrAccumMs += frameDt;
+          while (this.arrAccumMs >= this.arrMs) {
+            this.arrAccumMs -= this.arrMs;
+            if (!this.movePiece(this.moveHeldDir)) break;
+          }
+        }
       }
     }
 
