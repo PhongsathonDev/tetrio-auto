@@ -28,26 +28,25 @@
 ---
 
 ### 3. ปรับปรุง Finesse / ลด KPP (เร็วขึ้นโดยไม่ลด `speedMs`)
-- **สถานะ**: `DONE` (รองรับแล้วใน [extension/executor.js](extension/executor.js), [extension/config.js](extension/config.js), [sim/engine.js](sim/engine.js) และ `rust/sim-app` — `v1.7.0`)
+- **สถานะ**: `TODO` (Priority: กลาง-สูง) *(หมายเหตุ: แนวทาง DAS-hold ข้ามเฟรมใน `v1.7.0–1.7.1` ถูกเซิร์ฟเวอร์ TETR.IO ตัดการเชื่อมต่อ `REASON: your play looks hacked` จึงย้อนกลับเป็นพฤติกรรม `v1.6.2` ใน `v1.7.2`)*
 - **ปัญหาปัจจุบัน**: สถิติจากเกมจริง (`40 LINES`, `Human / Balanced @ 135 ms`) ได้ `finesse % = 43.70%` (`161` faults, `4.45` keys/piece)
-- **สิ่งที่ทำ**:
-  - เพิ่ม **DAS-to-wall / DAS + tap-back** (`findDasTarget`, `startDasHold`, `releaseMoveKey`) เมื่อเป้าหมายอยู่ชิดผนังหรือห่างผนัง 1 ช่อง (`|dx| >= 3` และทางโล่ง) พร้อมจำลอง `DAS/ARR` ใน `sim/engine.js` และ `rust/sim-app`
-  - ลด `overshootChance` / `moveFirstChance` และเพิ่ม `use180Chance` ใน `HUMAN_STYLES` ([extension/config.js](extension/config.js)), ปรับจังหวะสลับมือหมุน->เดิน และ double-tap โดยคง human jitter/variance
-- **ผลทดสอบ (`40l`, `Human / Balanced @ 135 ms`, `sim.js` 5 seeds)**:
-  - `clean`: `1.39 pps` (`+14.9%`), `KPP = 2.94` (เดิม `4.11`), `Finesse = 96.7%`, `stuckDrops = 0`
-  - `tetris`: `1.36 pps`, `KPP = 3.01` (เดิม `4.09`), `Finesse = 97.18%`, `stuckDrops = 0`
-  - `hybrid`: `1.26 pps` (`+14.5%` จาก `1.10`), `KPP = 3.34` (เดิม `4.44`), `Finesse = 95.6%`, `stuckDrops = 0`
+- **เป้าหมาย**:
+  - ลด `overshootX` / `preMoves` ที่สิ้นเปลืองใน [extension/executor.js](extension/executor.js)
+  - ปรับการเดินระยะไกล (3–5 ช่อง) ให้ลื่นและเนียนขึ้นในโหมด `Human` โดยยังรักษา human variance เพื่อไม่ให้ระบบกันโกงมองเป็นบอท
+- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js) *(เพิ่มตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults` แล้ว)*
+- **เกณฑ์ผ่าน**:
+  - `PPS` เพิ่มขึ้นอย่างน้อย ~10–20% ที่ค่า `speedMs = 135` เท่าเดิม และ KPP ลดลงชัดเจนโดยไม่โดนตัดการเชื่อมต่อ
 
 ---
 
 ### 4. ปลดล็อก Soft Drop / T-Spin บนโหมดออนไลน์ `socket` (`strictNet`)
-- **สถานะ**: `DONE` (รองรับแล้วใน [extension/executor.js](extension/executor.js) และ `rust/sim-app` — `v1.7.0`)
+- **สถานะ**: `TODO` (Priority: กลาง) *(หมายเหตุ: การเปิด `allowSoftDrop` บน `socket` ใน `v1.7.0–1.7.1` ควบคู่กับ DAS-hold ถูกเซิร์ฟเวอร์ TETR.IO ตัดการเชื่อมต่อ `REASON: your play looks hacked` จึงย้อนกลับ `allowSoftDrop = !strictNet` ใน `v1.7.2`)*
 - **ปัญหาปัจจุบัน**: [`tick`](extension/executor.js) กำหนด `allowSoftDrop = !strictNet` ทำให้ในห้องออนไลน์แบบ `socket` กลยุทธ์ `tspin`, `tst` และ `hybrid` ยิง T-Spin ไม่ได้ (`TSD = 0, TST = 0` ในผล `sim.js --net socket`)
-- **สิ่งที่ทำ**:
-  - ปลดล็อก `allowSoftDrop` บน `strictNet` พร้อมคุมขั้นต่ำเวลาค้าง `softDrop` (`>= 34 ms`), ส่ง `keyup` ที่ `subframe: 0.05` และรอ settle ก่อน `slide`/`spin`, แยก `thoughtSerial` เพื่อไม่ให้ replan กลางอากาศค้างทับ lock delay, และปล่อยให้ล็อกอัตโนมัติอย่างปลอดภัยเมื่อ `locking >= 25` บน `strictNet`
-- **ผลทดสอบ (`--net socket --sdf 6 --speed 135 --seeds 5`)**:
-  - `node sim.js --strategy hybrid --net socket --sdf 6 --speed 135 --seeds 5`: `TSD = 22`, `TSS = 9`, `APM = 21.65`, `KPP = 3.25`, `Finesse = 96.16%`, `stuckDrops = 0`, `errors = 0`
-  - `rust/sim-app` (`--duel matrix --net socket --sdf 6 --speed 135 --seeds 4`): `hybrid` ชนะ `15-1-0` (`0` errors) และ `tst` ทำ `TST = 4, TSD = 14` บน `40l --net socket` (`stuckDrops = 0`)
+- **เป้าหมาย**: ออกแบบลำดับ `softDrop` + รอ server ack ให้รองรับ `socket` latency และ `SDF` อย่างเสถียร
+- **ไฟล์ที่เกี่ยวข้อง**: [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js)
+- **เกณฑ์ผ่าน**:
+  - `node sim.js --strategy hybrid --net socket --sdf 6 --speed 135 --seeds 5` ทำ `TSD > 0` โดยที่ `stuckDrops = 0`, `errors = 0`
+  - ทดสอบจริงในโหมดออนไลน์ความเร็วปลอดภัย (`125–145 ms`) แล้วไม่ desync/disconnect
 
 ---
 
@@ -63,9 +62,6 @@
 
 ## รายการที่ทำแล้ว (`Completed`)
 
-- **DAS Finesse, KPP Reduction & Socket Soft-Drop / T-Spin (`v1.7.0`)**:
-  - เพิ่ม DAS-to-wall (`findDasTarget`, `startDasHold`, `releaseMoveKey`) และปรับ human movement flow ลด `overshootX` / `preMoves` / double-CW (`KPP` ลด ~25–29%, `PPS` เพิ่ม ~14–18% ที่ `135 ms`, `Finesse ~95–97%`)
-  - ปลดล็อก `softDrop` / `T-Spin` / `tuck` บนโหมดออนไลน์ `socket` (`strictNet`) พร้อมระบบกันค้าง lock delay และ frame-safe keyup settle (`TSD = 22`, `stuckDrops = 0`, `errors = 0`)
 - **ปรับโครงสร้างโมดูล (`v1.6.2`)**: แยก `bot.js` ออกเป็น `extension/{hook,strategies,config,planner,executor,ui}.js`, แยก `sim.js` ออกเป็น `sim/{engine,sandbox,duel,stats,test-rules,cli}.js`, แยก Rust `planner.rs` เป็น `planner/{strategies,eval,search}.rs` พร้อม `package.json`
 - **Hold-Aware Lookahead (`v1.6.0`)**:
   - [`choosePlacement`](extension/planner.js) ประเมินคู่ `max(nextType, holdType/nextNextType)` (พร้อมขยาย beam เมื่อมี `T` หรือ Hold เพื่อไม่ให้ตกหล่นท่า **Donate TSD / TST**)
@@ -80,7 +76,7 @@
 
 ---
 
-## บันทึกอ้างอิงปัจจุบัน (`v1.7.0`)
+## บันทึกอ้างอิงปัจจุบัน (`v1.6.2`)
 - คะแนนกลยุทธ์ทั้ง 5 ตัวล่าสุด: [STRATEGY_SCORES.md](STRATEGY_SCORES.md)
 - เครื่องจำลอง 60 FPS: [sim.js](sim.js) / [sim/engine.js](sim/engine.js) และ `rust/sim-app`
 - กติกาการทำงานสำหรับ AI: [AGENTS.md](AGENTS.md)

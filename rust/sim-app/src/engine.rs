@@ -92,8 +92,6 @@ pub struct EngineOpts {
     pub bag_seed: Option<u32>,
     pub garbage_seed: Option<u32>,
     pub sdf: f64,
-    pub das_ms: f64,
-    pub arr_ms: f64,
     pub net_socket: bool,
     pub socket_latency_ms: f64,
     pub allow180: bool,
@@ -115,8 +113,6 @@ impl Default for EngineOpts {
             bag_seed: None,
             garbage_seed: None,
             sdf: 6.0,
-            das_ms: 133.0,
-            arr_ms: 33.0,
             net_socket: false,
             socket_latency_ms: 35.0,
             allow180: true,
@@ -141,8 +137,6 @@ pub struct TetrioSimEngine {
     pub buffer: usize,
     pub total_rows: usize,
     pub sdf: f64,
-    pub das_ms: f64,
-    pub arr_ms: f64,
     pub allow180: bool,
     pub all_mini_plus: bool,
     pub gravity: f64,
@@ -163,9 +157,6 @@ pub struct TetrioSimEngine {
     pub falling: Option<FallingPiece>,
     pub sleep_frames: i32,
     pub soft_drop_held: bool,
-    pub move_held_dir: i32,
-    pub move_hold_ms: f64,
-    pub arr_accum_ms: f64,
     pub last_action_was_rotate: bool,
     pub last_rotate_was_90: bool,
     pub last_kick_index: usize,
@@ -223,8 +214,6 @@ impl TetrioSimEngine {
             buffer: 20,
             total_rows: MAX_ROWS,
             sdf: opts.sdf,
-            das_ms: opts.das_ms,
-            arr_ms: opts.arr_ms,
             allow180: opts.allow180,
             all_mini_plus: opts.all_mini_plus,
             gravity: opts.gravity,
@@ -244,9 +233,6 @@ impl TetrioSimEngine {
             falling: None,
             sleep_frames: 0,
             soft_drop_held: false,
-            move_held_dir: 0,
-            move_hold_ms: 0.0,
-            arr_accum_ms: 0.0,
             last_action_was_rotate: false,
             last_rotate_was_90: false,
             last_kick_index: 0,
@@ -805,9 +791,6 @@ impl TetrioSimEngine {
         self.used_soft_drop_on_piece = false;
         self.falling = None;
         self.soft_drop_held = false;
-        self.move_held_dir = 0;
-        self.move_hold_ms = 0.0;
-        self.arr_accum_ms = 0.0;
 
         if self.target_lines > 0 && self.stats.lines >= self.target_lines {
             self.playing = false;
@@ -923,28 +906,17 @@ impl TetrioSimEngine {
                     self.soft_drop_held = ev.keydown;
                     continue;
                 }
-                if ev.key == Key::MoveLeft || ev.key == Key::MoveRight {
-                    let dir = if ev.key == Key::MoveLeft { -1 } else { 1 };
-                    if ev.keydown {
-                        if self.move_held_dir != dir {
-                            self.record_key_press(ev.key);
-                            self.move_piece(dir);
-                            self.move_held_dir = dir;
-                            self.move_hold_ms = 0.0;
-                            self.arr_accum_ms = 0.0;
-                        }
-                    } else if self.move_held_dir == dir {
-                        self.move_held_dir = 0;
-                        self.move_hold_ms = 0.0;
-                        self.arr_accum_ms = 0.0;
-                    }
-                    continue;
-                }
                 if !ev.keydown {
                     continue;
                 }
                 self.record_key_press(ev.key);
                 match ev.key {
+                    Key::MoveLeft => {
+                        self.move_piece(-1);
+                    }
+                    Key::MoveRight => {
+                        self.move_piece(1);
+                    }
                     Key::RotateCW => {
                         self.rotate_piece(1);
                     }
@@ -958,25 +930,7 @@ impl TetrioSimEngine {
                     }
                     Key::Hold => self.do_hold(),
                     Key::HardDrop => self.lock_piece(true),
-                    Key::MoveLeft | Key::MoveRight | Key::SoftDrop => {}
-                }
-            }
-        }
-
-        if self.falling.is_some() && self.move_held_dir != 0 {
-            let frame_dt = 1000.0 / 60.0;
-            self.move_hold_ms += frame_dt;
-            if self.move_hold_ms >= self.das_ms {
-                if self.arr_ms <= 0.0 {
-                    while self.move_piece(self.move_held_dir) {}
-                } else {
-                    self.arr_accum_ms += frame_dt;
-                    while self.arr_accum_ms >= self.arr_ms {
-                        self.arr_accum_ms -= self.arr_ms;
-                        if !self.move_piece(self.move_held_dir) {
-                            break;
-                        }
-                    }
+                    Key::SoftDrop => {}
                 }
             }
         }
@@ -1349,35 +1303,5 @@ mod tests {
         e.step_frame(16.0);
         assert_eq!(e.falling.unwrap().lowest_row, 38);
         assert_eq!(e.falling.unwrap().lock_resets, 0);
-    }
-
-    #[test]
-    fn das_arr_finesse_one_key_to_wall() {
-        let mut e = TetrioSimEngine::new(&EngineOpts {
-            seed: 1,
-            das_ms: 133.0,
-            arr_ms: 33.0,
-            ..Default::default()
-        });
-        e.falling = Some(FallingPiece {
-            piece: Piece::O,
-            x: 4,
-            y: 17.98,
-            r: 0,
-            locking: 0,
-            lock_resets: 0,
-            lowest_row: 18,
-        });
-        e.push_input(true, Key::MoveLeft, 0.2);
-        let mut t = 0.0;
-        for _ in 0..20 {
-            t += 1000.0 / 60.0;
-            e.step_frame(t);
-        }
-        e.push_input(false, Key::MoveLeft, 0.5);
-        e.push_input(true, Key::HardDrop, 0.7);
-        e.step_frame(t + 1000.0 / 60.0);
-        assert_eq!(e.stats.move_keys, 1);
-        assert_eq!(e.stats.finesse_faults, 0);
     }
 }
