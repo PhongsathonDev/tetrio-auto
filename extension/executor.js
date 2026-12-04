@@ -567,6 +567,7 @@
 
     const isHuman = settings.mode === "human";
     const styleCfg = HUMAN_STYLES[settings.humanStyle] || HUMAN_STYLES.balanced;
+    const skill = isHuman ? Math.max(0, Math.min(1, ((styleCfg.beam || 5) - 2) / 6)) : 1;
     const minAct = strictNet ? 34 : MIN_ACT_MS;
 
     // Socket games are provisioned a few frames ahead and validated by the
@@ -583,8 +584,9 @@
       return Math.max(strictNet ? 36 : floorMs, jitterDelay(act * mult, 0.24));
     };
 
+    const wakeupLk = isHuman ? Math.round(21 - 7 * skill) : 14;
     const earlyLockWakeup =
-      curLk >= 14 &&
+      curLk >= wakeupLk &&
       !bot.pending &&
       !hasHeldMoveKey() &&
       bot.plan &&
@@ -720,8 +722,12 @@
         const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
         let think =
           act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
-        if (!urgent && Math.random() < styleCfg.pauseChance) {
-          const pauseScale = Math.min(1.4, Math.max(0.35, act / 55));
+        const pauseProb = urgent
+          ? styleCfg.pauseChance * (1 - skill) * 0.45
+          : styleCfg.pauseChance;
+        if (Math.random() < pauseProb) {
+          const pauseScale =
+            Math.min(1.4, Math.max(0.35, act / 55)) * (urgent ? 0.55 : 1);
           think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
         }
         if (urgent) {
@@ -729,7 +735,7 @@
           think *= factor;
         }
         const baseFloor = strictNet ? 34 : 18;
-        const urgentFloor = urgent ? Math.min(65, act * styleCfg.thinkMin * 0.25) : 0;
+        const urgentFloor = urgent ? act * (1.35 - 1.13 * skill) : 0;
         preThinkMs = Math.max(baseFloor, urgentFloor, think);
       }
 
@@ -758,6 +764,9 @@
           ? piece.lockresets
           : 0;
       const allow180 = !!(S.setoptions && S.setoptions.allow180);
+      const maxFl = Math.max(2, Math.min(14 - lockResetsUsed, Math.round(3 + 9 * skill)));
+      const maxPl = Math.round(5 + 13 * skill);
+      const allowFloorTSpin = skill >= 0.45;
       const gravityCtx = useBfs
         ? {
             curX: piece.x,
@@ -765,7 +774,9 @@
             curR: piece.r,
             fallPerStep,
             allow180,
-            maxFloorSteps: Math.max(2, Math.min(12, 14 - lockResetsUsed))
+            maxFloorSteps: maxFl,
+            maxPathLen: maxPl,
+            allowFloorTSpin
           }
         : null;
 
@@ -841,7 +852,9 @@
               curR: 0,
               fallPerStep,
               allow180,
-              maxFloorSteps: 12
+              maxFloorSteps: Math.round(3 + 9 * skill),
+              maxPathLen: maxPl,
+              allowFloorTSpin
             };
           }
           const altBest = choosePlacement(
@@ -987,7 +1000,7 @@
               dropAt: 0
             }
           : null,
-        preDropPaused: urgent,
+        preDropPaused: urgent && skill >= 0.75,
         use180: !isHuman || Math.random() < styleCfg.use180Chance,
         useDas,
         path: best.path || null,
@@ -1089,16 +1102,17 @@
         bot.plan.pathIdx++;
         bot.pending = { kind: isMove ? "move" : "rotate", at: now, fromX: fromVal, fromR: fromVal };
         if (isHuman) {
+          const pathPace = 1.32 - 0.4 * skill;
           if (isMove) {
             const dir = stepKey === "moveRight" ? 1 : -1;
             bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
             bot.moveDir = dir;
-            const mult =
+            const baseMult =
               bot.moveStreak === 1 ? 0.88 : bot.moveStreak === 2 ? 0.78 : styleCfg.arrFactor;
-            bot.nextAt = now + stepDelay(mult, 11);
+            bot.nextAt = now + stepDelay(baseMult * pathPace, 11);
           } else {
             bot.moveStreak = 0;
-            bot.nextAt = now + stepDelay(0.82, 16);
+            bot.nextAt = now + stepDelay(0.82 * pathPace, 16);
           }
         } else {
           bot.nextAt = now + act;
@@ -1370,8 +1384,14 @@
 
     if (isHuman && !bot.plan.preDropPaused && (piece.locking || 0) < 14) {
       bot.plan.preDropPaused = true;
-      bot.nextAt = now + stepDelay(bellRandom(styleCfg.preDropMin, styleCfg.preDropMax), 12);
-      return;
+      const mult =
+        bot.estGravity >= 0.25 || (piece.locking || 0) > 0
+          ? 0.45 * (1 - skill)
+          : bellRandom(styleCfg.preDropMin, styleCfg.preDropMax);
+      if (mult > 0.05) {
+        bot.nextAt = now + stepDelay(mult, 12);
+        return;
+      }
     }
 
     if (strictNet && (piece.locking || 0) >= 25) {

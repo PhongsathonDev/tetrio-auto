@@ -352,12 +352,22 @@ impl BotPlayer {
 
         let is_human = self.cfg.is_human;
         let style_cfg = self.cfg.style_cfg;
+        let skill = if is_human {
+            ((style_cfg.beam as f64 - 2.0) / 6.0).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let min_act = if strict_net { 34.0 } else { 6.0 };
         let act = self.cfg.speed_ms.max(min_act);
         let ack_timeout = if strict_net { 500.0 } else { 180.0 };
         let max_batch = if strict_net || is_human { 1 } else { 10 };
 
-        let early_lock_wakeup = piece.locking >= 14
+        let wakeup_lk = if is_human {
+            (21.0 - 7.0 * skill).round() as i32
+        } else {
+            14
+        };
+        let early_lock_wakeup = piece.locking >= wakeup_lk
             && self.pending.is_none()
             && self
                 .plan
@@ -450,8 +460,13 @@ impl BotPlayer {
                 let hd = if self.hold_used == serial { 0.65 } else { 1.0 };
                 let mut think =
                     act * self.bell_random(style_cfg.think_min, style_cfg.think_max) * hf * hd;
-                if !urgent && self.rng.next_f64() < style_cfg.pause_chance {
-                    let ps = (act / 55.0).clamp(0.35, 1.4);
+                let pause_prob = if urgent {
+                    style_cfg.pause_chance * (1.0 - skill) * 0.45
+                } else {
+                    style_cfg.pause_chance
+                };
+                if self.rng.next_f64() < pause_prob {
+                    let ps = (act / 55.0).clamp(0.35, 1.4) * if urgent { 0.55 } else { 1.0 };
                     think += self.bell_random(style_cfg.pause_min, style_cfg.pause_max) * ps;
                 }
                 if urgent {
@@ -460,7 +475,7 @@ impl BotPlayer {
                 }
                 let base_floor = if strict_net { 34.0 } else { 18.0 };
                 let urgent_floor = if urgent {
-                    (act * style_cfg.think_min * 0.25).min(65.0)
+                    act * (1.35 - 1.13 * skill)
                 } else {
                     0.0
                 };
@@ -487,13 +502,19 @@ impl BotPlayer {
             }
 
             let gctx = if use_bfs {
+                let max_fl = ((3.0 + 9.0 * skill).round() as i32)
+                    .min(14 - piece.lock_resets)
+                    .max(2);
+                let max_pl = (5.0 + 13.0 * skill).round() as usize;
                 Some(GravitySearchCtx {
                     cur_x: piece.x,
                     cur_y: search_y,
                     cur_r: piece.r,
                     fall_per_step,
                     allow_180: eng.allow180,
-                    max_floor_steps: (14 - piece.lock_resets).clamp(2, 12),
+                    max_floor_steps: max_fl,
+                    max_path_len: max_pl,
+                    allow_floor_tspin: skill >= 0.45,
                 })
             } else {
                 None
@@ -563,7 +584,9 @@ impl BotPlayer {
                             cur_r: 0,
                             fall_per_step,
                             allow_180: eng.allow180,
-                            max_floor_steps: 12,
+                            max_floor_steps: (3.0 + 9.0 * skill).round() as i32,
+                            max_path_len: (5.0 + 13.0 * skill).round() as usize,
+                            allow_floor_tspin: skill >= 0.45,
                         })
                     } else {
                         None
@@ -702,7 +725,7 @@ impl BotPlayer {
                 overshoot_x,
                 tuck,
                 tspin,
-                pre_drop_paused: urgent,
+                pre_drop_paused: urgent && skill >= 0.75,
                 use180,
                 path: best.path,
                 path_idx: 0,
@@ -749,6 +772,7 @@ impl BotPlayer {
                 from_val,
             });
             let mult = if is_human {
+                let path_pace = 1.32 - 0.40 * skill;
                 if is_move {
                     let dir = if step == PlanStep::MoveRight { 1 } else { -1 };
                     self.move_streak = if self.move_dir == dir {
@@ -757,14 +781,15 @@ impl BotPlayer {
                         1
                     };
                     self.move_dir = dir;
-                    match self.move_streak {
+                    let base_m = match self.move_streak {
                         1 => 0.88,
                         2 => 0.78,
                         _ => style_cfg.arr_factor,
-                    }
+                    };
+                    base_m * path_pace
                 } else {
                     self.move_streak = 0;
-                    0.82
+                    0.82 * path_pace
                 }
             } else {
                 1.0
@@ -1021,9 +1046,15 @@ impl BotPlayer {
 
         if is_human && !self.plan.as_ref().unwrap().pre_drop_paused && piece.locking < 14 {
             self.plan.as_mut().unwrap().pre_drop_paused = true;
-            let mult = self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max);
-            self.next_at = now_ms + self.step_delay(act, strict_net, mult, 12.0);
-            return;
+            let mult = if self.est_gravity >= 0.25 || piece.locking > 0 {
+                0.45 * (1.0 - skill)
+            } else {
+                self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max)
+            };
+            if mult > 0.05 {
+                self.next_at = now_ms + self.step_delay(act, strict_net, mult, 12.0);
+                return;
+            }
         }
 
         self.send(eng, &[Key::HardDrop]);

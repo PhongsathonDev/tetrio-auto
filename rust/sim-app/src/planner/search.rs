@@ -219,6 +219,8 @@ pub struct GravitySearchCtx {
     pub fall_per_step: i32,
     pub allow_180: bool,
     pub max_floor_steps: i32,
+    pub max_path_len: usize,
+    pub allow_floor_tspin: bool,
 }
 
 #[derive(Clone)]
@@ -639,7 +641,7 @@ fn find_reachable_placements(
     while let Some(cur) = queue.pop_front() {
         let cur_cells = &cells_rot[cur.r];
         let ly = drop_by(board, cur_cells, cur.x, cur.y, h);
-        let tspin_lv = if is_t && cur.last_rot && ly == cur.y {
+        let tspin_lv = if gctx.allow_floor_tspin && is_t && cur.last_rot && ly == cur.y {
             t_centers[cur.r].map_or(0, |tc| {
                 check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
             })
@@ -648,7 +650,7 @@ fn find_reachable_placements(
         };
         rec(cur.r, cur.x, ly, tspin_lv, &cur.path);
 
-        if cur.path.len() >= 18 {
+        if cur.path.len() >= gctx.max_path_len {
             continue;
         }
         let on_floor_now = !board.fits(cur_cells, cur.x, cur.y + 1);
@@ -804,6 +806,8 @@ fn best_1ply_score(
                 fall_per_step,
                 allow_180,
                 max_floor_steps: 10,
+                max_path_len: 16,
+                allow_floor_tspin: allow_ts,
             },
         )
     } else {

@@ -621,6 +621,8 @@
     }
 
     const maxFloorSteps = gctx.maxFloorSteps != null ? gctx.maxFloorSteps : 12;
+    const maxPathLen = gctx.maxPathLen != null ? gctx.maxPathLen : 18;
+    const allowFloorTSpin = gctx.allowFloorTSpin !== false;
     const rots =
       pieceType === "O"
         ? []
@@ -641,12 +643,12 @@
       const curCells = cellsRot[cur.r];
       const ly = dropBy(board, curCells, cur.x, cur.y, h);
       const tspinLv =
-        isT && cur.lastRot && ly === cur.y && tCenters[cur.r]
+        allowFloorTSpin && isT && cur.lastRot && ly === cur.y && tCenters[cur.r]
           ? checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90)
           : 0;
       record(cur.r, cur.x, ly, tspinLv, cur.path);
 
-      if (cur.path.length >= 18) continue;
+      if (cur.path.length >= maxPathLen) continue;
       const onFloorNow = !fits(board, curCells, cur.x, cur.y + 1);
       if (onFloorNow && cur.floorSteps >= maxFloorSteps) continue;
 
@@ -773,7 +775,9 @@
         curR: 0,
         fallPerStep: highGFall.fallPerStep,
         allow180: highGFall.allow180,
-        maxFloorSteps: 10
+        maxFloorSteps: 10,
+        maxPathLen: 16,
+        allowFloorTSpin: canLookTSpin
       });
     } else {
       all = placements(game, board, type, 0, strategy, false, ctx);
