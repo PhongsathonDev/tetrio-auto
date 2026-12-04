@@ -51,12 +51,13 @@
 
 ## ทดสอบแบบ Offline ด้วย Node Simulator
 
-สามารถทดสอบบอททั้งระบบแบบ **60 FPS** (จำลองฟิสิกส์การตก, `SDF`, `locking 0..30`, SRS JLSTZ/I/180 kicks, `esm.Push`, Hold และขยะ cheese) โดยไม่ต้องต่อ TETR.IO จริง:
+สามารถทดสอบบอททั้งระบบแบบ **60 FPS** (จำลองฟิสิกส์การตก, `SDF`, `locking 0..30`, SRS / SRS+ I-piece / 180° kicks, `esm.Push`, Hold, กฎ Season 2 B2B Surge / All-Mini+ / PC, คิวขยะ 1:1 cancel + 8-line cap, โหมดดวล 2 บอร์ด และเก็บสถิติ KPP / Finesse / JSON / CSV) โดยไม่ต้องต่อ TETR.IO จริง:
 
 ```bash
-node sim.js --strategy all --scenario 40l --seeds 4 --sdf 6 --verbose
-node sim.js --strategy hybrid --scenario cheese --seeds 5 --sdf 6
-node sim.js --strategy tst --sdf 41 --seeds 5
+node sim.js --test-rules
+node sim.js --strategy all --scenario 40l --seeds 4 --sdf 6 --baseline-check --verbose
+node sim.js --strategy hybrid --scenario cheese --seeds 5 --sdf 6 --save sim_cheese.json
+node sim.js --duel hybrid:tetris --seeds 6 --sdf 6 --verbose
 ```
 
 ## ไฟล์ในโปรเจกต์

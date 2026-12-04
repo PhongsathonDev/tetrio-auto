@@ -7,12 +7,12 @@
 ## ลำดับความสำคัญและรายการพัฒนา
 
 ### 1. โหมดจำลองสู้กัน 2 บอร์ด (`VS Duel`) ใน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
-- **สถานะ**: `TODO` (แนะนำทำเป็นอันดับ 1 เพื่อใช้เป็นสนามวัดผลก่อนแก้ AI)
+- **สถานะ**: `DONE` (รองรับแล้วใน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) พร้อมกฎ Season 2: SRS+, All-Mini+, PC, B2B Surge, 1:1 Cancel, 8-line Cap, Lock Out / Clutch Clear)
 - **เป้าหมาย**: จำลองการดวล 1v1 แบบ 60 FPS ระหว่าง 2 กลยุทธ์ (เช่น `hybrid` vs `tetris` vs `tst`) โดยรับ-ส่ง Attack / Garbage / Cancel ตามกติกา TETR.IO จริง
 - **ไฟล์ที่เกี่ยวข้อง**: [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
 - **เกณฑ์ผ่าน**:
-  - รองรับคำสั่ง เช่น `node sim.js --duel hybrid:tetris --seeds 10`
-  - รายงานผล **Win Rate**, **APM**, **PPS**, **Max B2B / Surge**, **Avg Game Time** และ `errors: 0`
+  - รองรับคำสั่ง เช่น `node sim.js --duel hybrid:tetris --seeds 10` และ `node sim.js --duel matrix --seeds 6`
+  - รายงานผล **Win Rate**, **APM**, **PPS**, **Max B2B / Surge**, **Avg Game Time**, **KPP / Finesse %** และ `errors: 0`
 
 ---
 
@@ -33,7 +33,7 @@
 - **เป้าหมาย**:
   - ลด `overshootX` / `preMoves` ที่สิ้นเปลืองใน [`bot.js`](file:///h:/My%20Drive/tetrio-auto/bot.js)
   - ปรับการเดินระยะไกล (3–5 ช่อง) ให้ลื่นและเนียนขึ้นในโหมด `Human` โดยยังรักษา human variance เพื่อไม่ให้ระบบกันโกงมองเป็นบอท
-- **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) (เพิ่มตัวนับ `kpp` และ `finesseFaults` ถ้าต้องการวัดผล)
+- **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) *(เพิ่มตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults` ใน `sim.js` แล้ว)*
 - **เกณฑ์ผ่าน**:
   - `PPS` เพิ่มขึ้นอย่างน้อย ~10–20% ที่ค่า `speedMs = 135` เท่าเดิม และ KPP ลดลงชัดเจนโดยไม่โดนตัดการเชื่อมต่อ
 
