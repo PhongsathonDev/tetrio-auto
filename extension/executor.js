@@ -49,13 +49,21 @@
     dropped: false,
     droppedAt: 0,
     holdUsed: -1,
+    thoughtSerial: -1,
     pending: null,
     stuck: 0,
     nextAt: 0,
     moveStreak: 0,
     moveDir: 0,
+    moveHeldKey: null,
+    moveHeldGame: null,
+    moveHeldWallX: 0,
+    moveHeldLastX: 0,
+    moveHeldMovedAt: 0,
+    moveHeldMoved: false,
     softDropHeld: false,
     softDropGame: null,
+    softDropDownAt: 0,
     combo: 0,
     b2b: 0,
     prevLines: 0,
@@ -69,19 +77,43 @@
   };
 
   function releaseSoftDrop() {
-    if (bot.softDropHeld && bot.softDropGame && bot.softDropGame.esm) {
+    const wasHeld = bot.softDropHeld;
+    if (wasHeld && bot.softDropGame && bot.softDropGame.esm) {
       try {
-        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.9 });
+        bot.softDropGame.esm.Push("keyup", { key: "softDrop", subframe: 0.05 });
       } catch (e) {
         /* ignore */
       }
     }
     bot.softDropHeld = false;
     bot.softDropGame = null;
+    bot.softDropDownAt = 0;
+    return wasHeld;
+  }
+
+  function releaseMoveKey() {
+    if (bot.moveHeldKey && bot.moveHeldGame && bot.moveHeldGame.esm) {
+      try {
+        const up =
+          settings.mode === "human"
+            ? Math.round((0.55 + Math.random() * 0.35) * 100) / 100
+            : 0.85;
+        bot.moveHeldGame.esm.Push("keyup", { key: bot.moveHeldKey, subframe: up });
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    bot.moveHeldKey = null;
+    bot.moveHeldGame = null;
+    bot.moveHeldWallX = 0;
+    bot.moveHeldLastX = 0;
+    bot.moveHeldMovedAt = 0;
+    bot.moveHeldMoved = false;
   }
 
   function resetPieceState() {
     releaseSoftDrop();
+    releaseMoveKey();
     bot.plan = null;
     bot.dropped = false;
     bot.holdUsed = -1;
@@ -90,6 +122,53 @@
     bot.nextAt = 0;
     bot.moveStreak = 0;
     bot.moveDir = 0;
+  }
+
+  function getPieceCells(game, type, r) {
+    const def = game.fm && game.fm.GetPieceDefinition(type, r, true);
+    if (!def || !def.data) return null;
+    return def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
+  }
+
+  function findDasTarget(game, board, type, r, fromX, targetX, pyCeil) {
+    const dx = targetX - fromX;
+    if (Math.abs(dx) < 3) return null;
+    const cells = getPieceCells(game, type, r);
+    if (!cells) return null;
+    const w = board && board[0] ? board[0].length : 10;
+    let minOx = Infinity;
+    let maxOx = -Infinity;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i][0] < minOx) minOx = cells[i][0];
+      if (cells[i][0] > maxOx) maxOx = cells[i][0];
+    }
+    const minX = -minOx;
+    const maxX = w - 1 - maxOx;
+    const dir = dx > 0 ? 1 : -1;
+    const wallX = dir < 0 ? minX : maxX;
+    if (targetX !== wallX && targetX !== wallX - dir) return null;
+    for (let tx = fromX; ; tx += dir) {
+      if (
+        !fits(board, cells, tx, pyCeil) ||
+        !fits(board, cells, tx, pyCeil + 1) ||
+        !fits(board, cells, tx, pyCeil + 2)
+      ) {
+        return null;
+      }
+      if (tx === wallX) break;
+    }
+    return { key: dir > 0 ? "moveRight" : "moveLeft", wallX };
+  }
+
+  function startDasHold(game, key, wallX, curX, now, isHuman) {
+    const down = isHuman ? Math.round((0.08 + Math.random() * 0.28) * 100) / 100 : 0.15;
+    game.esm.Push("keydown", { key, subframe: down });
+    bot.moveHeldKey = key;
+    bot.moveHeldGame = game;
+    bot.moveHeldWallX = wallX;
+    bot.moveHeldLastX = curX;
+    bot.moveHeldMovedAt = now;
+    bot.moveHeldMoved = false;
   }
 
   function tick() {
@@ -170,6 +249,7 @@
     }
     if (S.pause) {
       releaseSoftDrop();
+      releaseMoveKey();
       bot.status = "paused";
       return;
     }
@@ -191,6 +271,7 @@
         bot.combo = 0;
         bot.b2b = 0;
         bot.prevLines = totalLines;
+        bot.thoughtSerial = -1;
       } else {
         const cleared = Math.max(0, totalLines - bot.prevLines);
         bot.prevLines = totalLines;
@@ -261,6 +342,7 @@
         }
         if (bot.stuck > 3) {
           releaseSoftDrop();
+          releaseMoveKey();
           send(game, ["hardDrop"], isHuman);
           bot.dropped = true;
           bot.droppedAt = now;
@@ -274,12 +356,58 @@
       }
     }
 
+    if (bot.moveHeldKey) {
+      if (piece.x !== bot.moveHeldLastX) {
+        bot.moveHeldLastX = piece.x;
+        bot.moveHeldMovedAt = now;
+        bot.moveHeldMoved = true;
+      }
+      if (piece.x === bot.moveHeldWallX) {
+        releaseMoveKey();
+        bot.pending = null;
+        bot.stuck = 0;
+        bot.moveStreak = 0;
+        bot.moveDir = 0;
+        const planX = bot.plan ? bot.plan.x : piece.x;
+        if (piece.x === planX) {
+          const wait = strictNet
+            ? stepDelay(0.28, 34)
+            : isHuman
+            ? stepDelay(0.22, 12)
+            : 0;
+          if (wait > 0) bot.nextAt = now + wait;
+        } else {
+          const wait = strictNet
+            ? stepDelay(0.45, 42)
+            : isHuman
+            ? stepDelay(0.38, 18)
+            : act;
+          bot.nextAt = now + wait;
+        }
+        return;
+      }
+      const waitLimit = bot.moveHeldMoved
+        ? strictNet
+          ? 240
+          : 160
+        : strictNet
+        ? 550
+        : 420;
+      if (now - bot.moveHeldMovedAt >= waitLimit) {
+        releaseMoveKey();
+        if (bot.plan) bot.plan.useDas = false;
+        bot.nextAt = now + (strictNet ? 34 : 16);
+        return;
+      }
+      return;
+    }
+
     if (!bot.plan) {
       const visibleH = S.setoptions && S.setoptions.boardheight ? S.setoptions.boardheight : 20;
       const { stackHeight, holes } = boardMetrics(S.board);
 
       const strat = getStrategy(settings.strategy);
-      const allowSoftDrop = !strictNet && typeof piece.y === "number";
+      const allowSoftDrop = typeof piece.y === "number";
       const allowTucks = settings.tucks && allowSoftDrop;
       const allowTSpin = allowSoftDrop && (settings.tucks || !!strat.allowTSpin);
       const holdUpper = S.hold ? String(S.hold).toUpperCase() : "";
@@ -409,8 +537,18 @@
 
       const w = S.board && S.board[0] ? S.board[0].length : 10;
       const dxAbs = Math.abs(best.x - piece.x);
+      const dasChance = styleCfg.dasFinesseChance != null ? styleCfg.dasFinesseChance : 0.95;
+      const useDas = (!isHuman && strictNet) || (isHuman && Math.random() < dasChance);
+      const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
+      const wantsDas =
+        useDas &&
+        !best.tuck &&
+        !best.tspin &&
+        !!findDasTarget(game, S.board, piece.type, best.r, piece.x, best.x, pyCeil);
+
       const canPreMove =
         isHuman &&
+        !wantsDas &&
         !best.tuck &&
         !best.tspin &&
         dxAbs >= 2 &&
@@ -423,6 +561,7 @@
       let overshootX = null;
       if (
         isHuman &&
+        !wantsDas &&
         !best.tuck &&
         !best.tspin &&
         !canPreMove &&
@@ -433,11 +572,9 @@
       ) {
         const dir = best.x > piece.x ? 1 : -1;
         const candidateX = best.x + dir;
-        const def = game.fm.GetPieceDefinition(piece.type, best.r, true);
-        if (def && def.data) {
-          const cells = def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
+        const cells = getPieceCells(game, piece.type, best.r);
+        if (cells) {
           const pyFloor = Math.max(0, Math.floor(piece.y || 0));
-          const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
           if (fits(S.board, cells, candidateX, pyFloor) && fits(S.board, cells, candidateX, pyCeil)) {
             overshootX = candidateX;
           }
@@ -468,11 +605,13 @@
             }
           : null,
         preDropPaused: false,
-        use180: !isHuman || Math.random() < styleCfg.use180Chance
+        use180: !isHuman || Math.random() < styleCfg.use180Chance,
+        useDas
       };
       bot.status = "playing";
 
-      if (isHuman) {
+      if (isHuman && bot.thoughtSerial !== serial) {
+        bot.thoughtSerial = serial;
         // Human reaction/recognition pause before acting on a newly spawned piece.
         const heightFactor = 1 + Math.min(0.35, (stackHeight / visibleH) * 0.35);
         const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
@@ -506,7 +645,7 @@
       return;
     }
 
-    const rotateToward = (targetR) => {
+    const rotateToward = (targetR, hasMoreMove = piece.x !== bot.plan.x) => {
       const d = (targetR - piece.r + 4) % 4;
       let keys;
       if (d === 2) {
@@ -523,10 +662,19 @@
       send(game, keys, isHuman);
       bot.moveStreak = 0;
       bot.pending = { kind: "rotate", at: now, fromR };
-      bot.nextAt = now + stepDelay(0.95);
+      const mult = isHuman ? (hasMoreMove ? 0.62 : 0.68) : 0.95;
+      bot.nextAt = now + stepDelay(mult, 14);
     };
 
-    const moveTowardX = (targetX, mult = 0.9) => {
+    const moveTowardX = (targetX, allowDas = false, mult = 0.85) => {
+      const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
+      if (allowDas && (isHuman || strictNet)) {
+        const dasInfo = findDasTarget(game, S.board, piece.type, piece.r, piece.x, targetX, pyCeil);
+        if (dasInfo) {
+          startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman);
+          return;
+        }
+      }
       const dx = targetX - piece.x;
       const dir = dx > 0 ? 1 : -1;
       const count = Math.min(Math.abs(dx), maxBatch);
@@ -534,7 +682,7 @@
       const fromX = piece.x;
       send(game, new Array(count).fill(key), isHuman);
       bot.pending = { kind: "move", at: now, fromX };
-      bot.nextAt = now + stepDelay(mult);
+      bot.nextAt = now + stepDelay(mult, 12);
     };
 
     const softDropTowardY = (targetY, stateObj) => {
@@ -543,7 +691,7 @@
         if (stateObj.lastDropY == null || piece.y > stateObj.lastDropY + 0.05) {
           stateObj.lastDropY = piece.y;
           stateObj.dropAt = now;
-        } else if (now - stateObj.dropAt >= 1200) {
+        } else if (now - stateObj.dropAt >= (strictNet ? 1600 : 1200)) {
           releaseSoftDrop();
           bot.plan = null;
           return "abort";
@@ -552,10 +700,25 @@
           game.esm.Push("keydown", { key: "softDrop", subframe: 0.15 });
           bot.softDropHeld = true;
           bot.softDropGame = game;
+          bot.softDropDownAt = now;
         }
         return "wait";
       }
-      releaseSoftDrop();
+      if (bot.softDropHeld && strictNet) {
+        if (now - bot.softDropDownAt < 34 && (piece.locking || 0) < 18) {
+          return "wait";
+        }
+        releaseSoftDrop();
+        const lk = piece.locking || 0;
+        const waitMs =
+          lk >= 22 ? 0 : lk >= 16 ? 34 : Math.max(34, Math.min(52, Math.round(act * 0.38)));
+        if (waitMs > 0) {
+          bot.nextAt = now + waitMs;
+          return "released";
+        }
+      } else {
+        releaseSoftDrop();
+      }
       return "ready";
     };
 
@@ -563,11 +726,11 @@
       const ts = bot.plan.tspin;
       if (ts.phase === "entry") {
         if (piece.r !== ts.fromR) {
-          rotateToward(ts.fromR);
+          rotateToward(ts.fromR, piece.x !== ts.entryX);
           return;
         }
         if (piece.x !== ts.entryX) {
-          moveTowardX(ts.entryX);
+          moveTowardX(ts.entryX, bot.plan.useDas);
           return;
         }
         ts.phase = "drop";
@@ -581,7 +744,7 @@
       }
       if (ts.phase === "slide") {
         if (piece.x !== ts.slideX) {
-          moveTowardX(ts.slideX);
+          moveTowardX(ts.slideX, false);
           return;
         }
         if (ts.spinY != null && ts.spinY > ts.entryY) {
@@ -603,15 +766,16 @@
           send(game, [ts.rotKey], isHuman);
           bot.moveStreak = 0;
           bot.pending = { kind: "rotate", at: now, fromR };
-          bot.nextAt = now + stepDelay(0.95);
+          bot.nextAt = now + stepDelay(0.55, 14);
           return;
         }
         ts.phase = "done";
+        bot.plan.preDropPaused = true;
       }
     }
 
     if (piece.r !== bot.plan.r) {
-      rotateToward(bot.plan.r);
+      rotateToward(bot.plan.r, piece.x !== bot.plan.x);
       return;
     }
 
@@ -619,7 +783,7 @@
       const tuck = bot.plan.tuck;
       if (tuck.phase === "entry") {
         if (piece.x !== tuck.entryX) {
-          moveTowardX(tuck.entryX);
+          moveTowardX(tuck.entryX, bot.plan.useDas);
           return;
         }
         tuck.phase = "drop";
@@ -650,6 +814,22 @@
     }
 
     if (piece.x !== bot.plan.x) {
+      const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
+      if (bot.plan.useDas && (isHuman || strictNet) && !bot.plan.tuck && !bot.plan.tspin) {
+        const dasInfo = findDasTarget(
+          game,
+          S.board,
+          piece.type,
+          piece.r,
+          piece.x,
+          bot.plan.x,
+          pyCeil
+        );
+        if (dasInfo) {
+          startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman);
+          return;
+        }
+      }
       const dx = bot.plan.x - piece.x;
       const dir = dx > 0 ? 1 : -1;
       const count = Math.min(Math.abs(dx), maxBatch);
@@ -661,9 +841,9 @@
       if (isHuman) {
         bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
         bot.moveDir = dir;
-        // 1st move: tap/start; 2nd: DAS startup; 3rd+: faster ARR slide.
+        // 1st move: tap/start; 2nd: crisp double-tap; 3rd+: faster ARR slide.
         const mult =
-          bot.moveStreak === 1 ? 1.0 : bot.moveStreak === 2 ? 1.08 : styleCfg.arrFactor;
+          bot.moveStreak === 1 ? 0.92 : bot.moveStreak === 2 ? 0.74 : styleCfg.arrFactor;
         bot.nextAt = now + stepDelay(mult, 11);
       } else {
         bot.nextAt = now + act;
@@ -671,9 +851,17 @@
       return;
     }
 
-    if (isHuman && !bot.plan.preDropPaused) {
+    if (isHuman && !bot.plan.preDropPaused && (piece.locking || 0) < 16) {
       bot.plan.preDropPaused = true;
       bot.nextAt = now + stepDelay(bellRandom(styleCfg.preDropMin, styleCfg.preDropMax), 12);
+      return;
+    }
+
+    if (strictNet && (piece.locking || 0) >= 25) {
+      bot.dropped = true;
+      bot.droppedAt = now;
+      bot.pieces++;
+      bot.status = "playing";
       return;
     }
 
@@ -716,6 +904,7 @@
     bot.firstAt = 0;
     bot.pieces = 0;
     bot.serial = -1;
+    bot.thoughtSerial = -1;
     bot.lastError = null;
     bot._logged = false;
     resetPieceState();

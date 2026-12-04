@@ -100,6 +100,15 @@ struct BotPlan {
     tspin: Option<TSpinState>,
     pre_drop_paused: bool,
     use180: bool,
+    use_das: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropStatus {
+    Wait,
+    Released,
+    Ready,
+    Abort,
 }
 
 pub struct BotPlayer {
@@ -110,13 +119,20 @@ pub struct BotPlayer {
     dropped: bool,
     dropped_at: f64,
     hold_used: i32,
+    thought_serial: i32,
     pending: Option<PendingAction>,
     stuck: i32,
     pub stuck_drops: i32,
     next_at: f64,
     move_streak: i32,
     move_dir: i32,
+    move_held_key: Option<Key>,
+    move_held_wall_x: i32,
+    move_held_last_x: i32,
+    move_held_moved_at: f64,
+    move_held_moved: bool,
     soft_drop_held: bool,
+    soft_drop_down_at: f64,
     combo: i32,
     b2b: i32,
     prev_lines: i32,
@@ -133,13 +149,20 @@ impl BotPlayer {
             dropped: false,
             dropped_at: 0.0,
             hold_used: -1,
+            thought_serial: -1,
             pending: None,
             stuck: 0,
             stuck_drops: 0,
             next_at: 0.0,
             move_streak: 0,
             move_dir: 0,
+            move_held_key: None,
+            move_held_wall_x: 0,
+            move_held_last_x: 0,
+            move_held_moved_at: 0.0,
+            move_held_moved: false,
             soft_drop_held: false,
+            soft_drop_down_at: 0.0,
             combo: 0,
             b2b: 0,
             prev_lines: 0,
@@ -164,15 +187,34 @@ impl BotPlayer {
         min_f.max(self.jitter_delay(act * mult))
     }
 
-    fn release_soft_drop(&mut self, eng: &mut TetrioSimEngine) {
-        if self.soft_drop_held {
-            eng.push_input(false, Key::SoftDrop, 0.9);
+    fn release_soft_drop(&mut self, eng: &mut TetrioSimEngine) -> bool {
+        let was_held = self.soft_drop_held;
+        if was_held {
+            eng.push_input(false, Key::SoftDrop, 0.05);
         }
         self.soft_drop_held = false;
+        self.soft_drop_down_at = 0.0;
+        was_held
+    }
+
+    fn release_move_key(&mut self, eng: &mut TetrioSimEngine) {
+        if let Some(k) = self.move_held_key.take() {
+            let up = if self.cfg.is_human {
+                ((0.55 + self.rng.next_f64() * 0.35) * 100.0).round() / 100.0
+            } else {
+                0.85
+            };
+            eng.push_input(false, k, up);
+        }
+        self.move_held_wall_x = 0;
+        self.move_held_last_x = 0;
+        self.move_held_moved_at = 0.0;
+        self.move_held_moved = false;
     }
 
     fn reset_piece_state(&mut self, eng: &mut TetrioSimEngine) {
         self.release_soft_drop(eng);
+        self.release_move_key(eng);
         self.plan = None;
         self.dropped = false;
         self.hold_used = -1;
@@ -181,6 +223,120 @@ impl BotPlayer {
         self.next_at = 0.0;
         self.move_streak = 0;
         self.move_dir = 0;
+    }
+
+    fn find_das_target(
+        eng: &TetrioSimEngine,
+        piece_type: Piece,
+        r: usize,
+        from_x: i32,
+        target_x: i32,
+        py_ceil: i32,
+    ) -> Option<(Key, i32)> {
+        let dx = target_x - from_x;
+        if dx.abs() < 3 {
+            return None;
+        }
+        let cells = piece_type.cells(r);
+        let min_ox = cells.iter().map(|c| c.0).min().unwrap_or(0);
+        let max_ox = cells.iter().map(|c| c.0).max().unwrap_or(0);
+        let min_x = -min_ox;
+        let max_x = eng.width as i32 - 1 - max_ox;
+        let dir = if dx > 0 { 1 } else { -1 };
+        let wall_x = if dir < 0 { min_x } else { max_x };
+        if target_x != wall_x && target_x != wall_x - dir {
+            return None;
+        }
+        let mut tx = from_x;
+        loop {
+            if !eng.fits(piece_type, r, tx, f64::from(py_ceil))
+                || !eng.fits(piece_type, r, tx, f64::from(py_ceil + 1))
+                || !eng.fits(piece_type, r, tx, f64::from(py_ceil + 2))
+            {
+                return None;
+            }
+            if tx == wall_x {
+                break;
+            }
+            tx += dir;
+        }
+        let key = if dir > 0 {
+            Key::MoveRight
+        } else {
+            Key::MoveLeft
+        };
+        Some((key, wall_x))
+    }
+
+    fn start_das_hold(
+        &mut self,
+        eng: &mut TetrioSimEngine,
+        key: Key,
+        wall_x: i32,
+        cur_x: i32,
+        now_ms: f64,
+    ) {
+        let down = if self.cfg.is_human {
+            ((0.08 + self.rng.next_f64() * 0.28) * 100.0).round() / 100.0
+        } else {
+            0.15
+        };
+        eng.push_input(true, key, down);
+        self.move_held_key = Some(key);
+        self.move_held_wall_x = wall_x;
+        self.move_held_last_x = cur_x;
+        self.move_held_moved_at = now_ms;
+        self.move_held_moved = false;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn soft_drop_toward_y(
+        &mut self,
+        eng: &mut TetrioSimEngine,
+        piece: crate::engine::FallingPiece,
+        target_y: f64,
+        drop_at: &mut f64,
+        last_drop_y: &mut Option<f64>,
+        strict_net: bool,
+        act: f64,
+        now_ms: f64,
+    ) -> DropStatus {
+        let landed = piece.locking > 0 && piece.y >= target_y - 1.25;
+        if piece.y < target_y - 0.08 && !landed {
+            if last_drop_y.is_none_or(|ly| piece.y > ly + 0.05) {
+                *last_drop_y = Some(piece.y);
+                *drop_at = now_ms;
+            } else if now_ms - *drop_at >= if strict_net { 1600.0 } else { 1200.0 } {
+                self.release_soft_drop(eng);
+                return DropStatus::Abort;
+            }
+            if !self.soft_drop_held {
+                eng.push_input(true, Key::SoftDrop, 0.15);
+                self.soft_drop_held = true;
+                self.soft_drop_down_at = now_ms;
+            }
+            return DropStatus::Wait;
+        }
+        if self.soft_drop_held && strict_net {
+            if now_ms - self.soft_drop_down_at < 34.0 && piece.locking < 18 {
+                return DropStatus::Wait;
+            }
+            self.release_soft_drop(eng);
+            let wait_ms = if piece.locking >= 22 {
+                0.0
+            } else if piece.locking >= 16 {
+                34.0
+            } else {
+                (act * 0.38).round().clamp(34.0, 52.0)
+            };
+            if wait_ms > 0.0 {
+                self.next_at = now_ms + wait_ms;
+                return DropStatus::Released;
+            }
+        } else {
+            self.release_soft_drop(eng);
+        }
+        DropStatus::Ready
     }
 
     fn send(&mut self, eng: &mut TetrioSimEngine, keys: &[Key]) {
@@ -217,6 +373,7 @@ impl BotPlayer {
                 self.combo = 0;
                 self.b2b = 0;
                 self.prev_lines = total_lines;
+                self.thought_serial = -1;
             } else {
                 let cleared = (total_lines - self.prev_lines).max(0);
                 self.prev_lines = total_lines;
@@ -278,6 +435,7 @@ impl BotPlayer {
                 }
                 if self.stuck > 3 {
                     self.release_soft_drop(eng);
+                    self.release_move_key(eng);
                     self.send(eng, &[Key::HardDrop]);
                     self.dropped = true;
                     self.dropped_at = now_ms;
@@ -291,12 +449,66 @@ impl BotPlayer {
             }
         }
 
+        if self.move_held_key.is_some() {
+            if piece.x != self.move_held_last_x {
+                self.move_held_last_x = piece.x;
+                self.move_held_moved_at = now_ms;
+                self.move_held_moved = true;
+            }
+            if piece.x == self.move_held_wall_x {
+                self.release_move_key(eng);
+                self.pending = None;
+                self.stuck = 0;
+                self.move_streak = 0;
+                self.move_dir = 0;
+                let plan_x = self.plan.as_ref().map_or(piece.x, |p| p.x);
+                if piece.x == plan_x {
+                    let wait = if strict_net {
+                        self.step_delay(act, strict_net, 0.28, 34.0)
+                    } else if is_human {
+                        self.step_delay(act, strict_net, 0.22, 12.0)
+                    } else {
+                        0.0
+                    };
+                    if wait > 0.0 {
+                        self.next_at = now_ms + wait;
+                    }
+                } else {
+                    let wait = if strict_net {
+                        self.step_delay(act, strict_net, 0.45, 42.0)
+                    } else if is_human {
+                        self.step_delay(act, strict_net, 0.38, 18.0)
+                    } else {
+                        act
+                    };
+                    self.next_at = now_ms + wait;
+                }
+                return;
+            }
+            let wait_limit = if self.move_held_moved {
+                if strict_net { 240.0 } else { 160.0 }
+            } else if strict_net {
+                550.0
+            } else {
+                420.0
+            };
+            if now_ms - self.move_held_moved_at >= wait_limit {
+                self.release_move_key(eng);
+                if let Some(pl) = &mut self.plan {
+                    pl.use_das = false;
+                }
+                self.next_at = now_ms + if strict_net { 34.0 } else { 16.0 };
+                return;
+            }
+            return;
+        }
+
         if self.plan.is_none() {
             let visible_h = eng.height as i32;
             let bb = eng.bitboard();
             let (stack_height, holes) = bb.metrics();
             let strat = self.cfg.strategy;
-            let allow_soft_drop = !strict_net;
+            let allow_soft_drop = true;
             let allow_tucks = self.cfg.tucks && allow_soft_drop;
             let allow_tspin = allow_soft_drop && (self.cfg.tucks || strat.allow_tspin());
             let next_type = eng.bag.front().copied();
@@ -417,7 +629,17 @@ impl BotPlayer {
 
             let w = eng.width as i32;
             let dx_abs = (best.x - piece.x).abs();
+            let use_das = (!is_human && strict_net)
+                || (is_human && self.rng.next_f64() < style_cfg.das_finesse_chance);
+            let py_ceil = piece.y.ceil().max(0.0) as i32;
+            let wants_das = use_das
+                && best.tuck.is_none()
+                && best.tspin.is_none()
+                && Self::find_das_target(eng, piece.piece, best.r, piece.x, best.x, py_ceil)
+                    .is_some();
+
             let can_pre_move = is_human
+                && !wants_das
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && dx_abs >= 2
@@ -429,6 +651,7 @@ impl BotPlayer {
 
             let mut overshoot_x = None;
             if is_human
+                && !wants_das
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && !can_pre_move
@@ -481,9 +704,11 @@ impl BotPlayer {
                 tspin,
                 pre_drop_paused: false,
                 use180,
+                use_das,
             });
 
-            if is_human {
+            if is_human && self.thought_serial != serial {
+                self.thought_serial = serial;
                 let hf = 1.0 + ((stack_height as f64 / visible_h as f64) * 0.35).min(0.35);
                 let hd = if self.hold_used == serial { 0.65 } else { 1.0 };
                 let mut think =
@@ -533,18 +758,28 @@ impl BotPlayer {
         let plan_r = pl.r;
         let plan_x = pl.x;
         let use180 = pl.use180;
+        let use_das = pl.use_das;
 
         // Handle T-Spin execution phases
         if let Some(mut ts) = pl.tspin {
             let _ = ts.tspin_lv;
             if ts.phase == SpinPhase::Entry {
                 if piece.r != ts.from_r {
-                    self.rotate_toward(eng, piece.r, ts.from_r, use180, act, strict_net, now_ms);
+                    self.rotate_toward(
+                        eng,
+                        piece.r,
+                        ts.from_r,
+                        use180,
+                        piece.x != ts.entry_x,
+                        act,
+                        strict_net,
+                        now_ms,
+                    );
                     return;
                 }
                 if piece.x != ts.entry_x {
                     self.move_toward_x(
-                        eng, piece.x, ts.entry_x, max_batch, act, strict_net, now_ms,
+                        eng, piece, ts.entry_x, use_das, max_batch, act, strict_net, now_ms,
                     );
                     return;
                 }
@@ -554,24 +789,25 @@ impl BotPlayer {
                 self.plan.as_mut().unwrap().tspin = Some(ts);
             }
             if ts.phase == SpinPhase::Drop {
-                let landed = piece.locking > 0 && piece.y >= ts.entry_y - 1.25;
-                if piece.y < ts.entry_y - 0.08 && !landed {
-                    if ts.last_drop_y.is_none_or(|ly| piece.y > ly + 0.05) {
-                        ts.last_drop_y = Some(piece.y);
-                        ts.drop_at = now_ms;
-                        self.plan.as_mut().unwrap().tspin = Some(ts);
-                    } else if now_ms - ts.drop_at >= 1200.0 {
-                        self.release_soft_drop(eng);
+                let status = self.soft_drop_toward_y(
+                    eng,
+                    piece,
+                    ts.entry_y,
+                    &mut ts.drop_at,
+                    &mut ts.last_drop_y,
+                    strict_net,
+                    act,
+                    now_ms,
+                );
+                self.plan.as_mut().unwrap().tspin = Some(ts);
+                match status {
+                    DropStatus::Abort => {
                         self.plan = None;
                         return;
                     }
-                    if !self.soft_drop_held {
-                        eng.push_input(true, Key::SoftDrop, 0.15);
-                        self.soft_drop_held = true;
-                    }
-                    return;
+                    DropStatus::Wait | DropStatus::Released => return,
+                    DropStatus::Ready => {}
                 }
-                self.release_soft_drop(eng);
                 ts.phase = if ts.slide_x.is_some_and(|sx| sx != ts.entry_x) {
                     SpinPhase::Slide
                 } else {
@@ -582,7 +818,7 @@ impl BotPlayer {
             if ts.phase == SpinPhase::Slide {
                 let sx = ts.slide_x.unwrap();
                 if piece.x != sx {
-                    self.move_toward_x(eng, piece.x, sx, max_batch, act, strict_net, now_ms);
+                    self.move_toward_x(eng, piece, sx, false, max_batch, act, strict_net, now_ms);
                     return;
                 }
                 if ts.spin_y > ts.entry_y {
@@ -595,24 +831,25 @@ impl BotPlayer {
                 self.plan.as_mut().unwrap().tspin = Some(ts);
             }
             if ts.phase == SpinPhase::Drop2 {
-                let landed = piece.locking > 0 && piece.y >= ts.spin_y - 1.25;
-                if piece.y < ts.spin_y - 0.08 && !landed {
-                    if ts.last_drop_y.is_none_or(|ly| piece.y > ly + 0.05) {
-                        ts.last_drop_y = Some(piece.y);
-                        ts.drop_at = now_ms;
-                        self.plan.as_mut().unwrap().tspin = Some(ts);
-                    } else if now_ms - ts.drop_at >= 1200.0 {
-                        self.release_soft_drop(eng);
+                let status = self.soft_drop_toward_y(
+                    eng,
+                    piece,
+                    ts.spin_y,
+                    &mut ts.drop_at,
+                    &mut ts.last_drop_y,
+                    strict_net,
+                    act,
+                    now_ms,
+                );
+                self.plan.as_mut().unwrap().tspin = Some(ts);
+                match status {
+                    DropStatus::Abort => {
                         self.plan = None;
                         return;
                     }
-                    if !self.soft_drop_held {
-                        eng.push_input(true, Key::SoftDrop, 0.15);
-                        self.soft_drop_held = true;
-                    }
-                    return;
+                    DropStatus::Wait | DropStatus::Released => return,
+                    DropStatus::Ready => {}
                 }
-                self.release_soft_drop(eng);
                 ts.phase = SpinPhase::Spin;
                 self.plan.as_mut().unwrap().tspin = Some(ts);
             }
@@ -625,16 +862,27 @@ impl BotPlayer {
                         at_ms: now_ms,
                         from_val: piece.r as i32,
                     });
-                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 10.0);
+                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.55, 14.0);
                     return;
                 }
                 ts.phase = SpinPhase::Done;
-                self.plan.as_mut().unwrap().tspin = Some(ts);
+                let pl_mut = self.plan.as_mut().unwrap();
+                pl_mut.tspin = Some(ts);
+                pl_mut.pre_drop_paused = true;
             }
         }
 
         if piece.r != plan_r {
-            self.rotate_toward(eng, piece.r, plan_r, use180, act, strict_net, now_ms);
+            self.rotate_toward(
+                eng,
+                piece.r,
+                plan_r,
+                use180,
+                piece.x != plan_x,
+                act,
+                strict_net,
+                now_ms,
+            );
             return;
         }
 
@@ -643,8 +891,9 @@ impl BotPlayer {
                 if piece.x != tuck.entry_x {
                     self.move_toward_x(
                         eng,
-                        piece.x,
+                        piece,
                         tuck.entry_x,
+                        use_das,
                         max_batch,
                         act,
                         strict_net,
@@ -658,24 +907,25 @@ impl BotPlayer {
                 self.plan.as_mut().unwrap().tuck = Some(tuck);
             }
             if tuck.phase == TuckPhase::Drop {
-                let landed = piece.locking > 0 && piece.y >= tuck.slide_y - 1.25;
-                if piece.y < tuck.slide_y - 0.08 && !landed {
-                    if tuck.last_drop_y.is_none_or(|ly| piece.y > ly + 0.05) {
-                        tuck.last_drop_y = Some(piece.y);
-                        tuck.drop_at = now_ms;
-                        self.plan.as_mut().unwrap().tuck = Some(tuck);
-                    } else if now_ms - tuck.drop_at >= 1200.0 {
-                        self.release_soft_drop(eng);
+                let status = self.soft_drop_toward_y(
+                    eng,
+                    piece,
+                    tuck.slide_y,
+                    &mut tuck.drop_at,
+                    &mut tuck.last_drop_y,
+                    strict_net,
+                    act,
+                    now_ms,
+                );
+                self.plan.as_mut().unwrap().tuck = Some(tuck);
+                match status {
+                    DropStatus::Abort => {
                         self.plan = None;
                         return;
                     }
-                    if !self.soft_drop_held {
-                        eng.push_input(true, Key::SoftDrop, 0.15);
-                        self.soft_drop_held = true;
-                    }
-                    return;
+                    DropStatus::Wait | DropStatus::Released => return,
+                    DropStatus::Ready => {}
                 }
-                self.release_soft_drop(eng);
                 tuck.phase = TuckPhase::Slide;
                 self.plan.as_mut().unwrap().tuck = Some(tuck);
             }
@@ -713,6 +963,19 @@ impl BotPlayer {
         }
 
         if piece.x != plan_x {
+            let py_ceil = piece.y.ceil().max(0.0) as i32;
+            if use_das
+                && (is_human || strict_net)
+                && self
+                    .plan
+                    .as_ref()
+                    .is_none_or(|p| p.tuck.is_none() && p.tspin.is_none())
+                && let Some((key, wall_x)) =
+                    Self::find_das_target(eng, piece.piece, piece.r, piece.x, plan_x, py_ceil)
+            {
+                self.start_das_hold(eng, key, wall_x, piece.x, now_ms);
+                return;
+            }
             let dx = plan_x - piece.x;
             let dir = if dx > 0 { 1 } else { -1 };
             let count = (dx.unsigned_abs() as usize).min(max_batch);
@@ -735,8 +998,8 @@ impl BotPlayer {
                 };
                 self.move_dir = dir;
                 let mult = match self.move_streak {
-                    1 => 1.0,
-                    2 => 1.08,
+                    1 => 0.92,
+                    2 => 0.74,
                     _ => style_cfg.arr_factor,
                 };
                 self.next_at = now_ms + self.step_delay(act, strict_net, mult, 11.0);
@@ -746,10 +1009,16 @@ impl BotPlayer {
             return;
         }
 
-        if is_human && !self.plan.as_ref().unwrap().pre_drop_paused {
+        if is_human && !self.plan.as_ref().unwrap().pre_drop_paused && piece.locking < 16 {
             self.plan.as_mut().unwrap().pre_drop_paused = true;
             let mult = self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max);
             self.next_at = now_ms + self.step_delay(act, strict_net, mult, 12.0);
+            return;
+        }
+
+        if strict_net && piece.locking >= 25 {
+            self.dropped = true;
+            self.dropped_at = now_ms;
             return;
         }
 
@@ -766,6 +1035,7 @@ impl BotPlayer {
         cur_r: usize,
         target_r: usize,
         use180: bool,
+        has_more_move: bool,
         act: f64,
         strict_net: bool,
         now_ms: f64,
@@ -797,20 +1067,36 @@ impl BotPlayer {
             at_ms: now_ms,
             from_val: cur_r as i32,
         });
-        self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 10.0);
+        let mult = if self.cfg.is_human {
+            if has_more_move { 0.62 } else { 0.68 }
+        } else {
+            0.95
+        };
+        self.next_at = now_ms + self.step_delay(act, strict_net, mult, 14.0);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn move_toward_x(
         &mut self,
         eng: &mut TetrioSimEngine,
-        cur_x: i32,
+        piece: crate::engine::FallingPiece,
         target_x: i32,
+        use_das: bool,
         max_batch: usize,
         act: f64,
         strict_net: bool,
         now_ms: f64,
     ) {
+        let cur_x = piece.x;
+        let py_ceil = piece.y.ceil().max(0.0) as i32;
+        if use_das
+            && (self.cfg.is_human || strict_net)
+            && let Some((key, wall_x)) =
+                Self::find_das_target(eng, piece.piece, piece.r, cur_x, target_x, py_ceil)
+        {
+            self.start_das_hold(eng, key, wall_x, cur_x, now_ms);
+            return;
+        }
         let dx = target_x - cur_x;
         let key = if dx > 0 {
             Key::MoveRight
@@ -824,6 +1110,6 @@ impl BotPlayer {
             at_ms: now_ms,
             from_val: cur_x,
         });
-        self.next_at = now_ms + self.step_delay(act, strict_net, 0.9, 10.0);
+        self.next_at = now_ms + self.step_delay(act, strict_net, 0.85, 12.0);
     }
 }

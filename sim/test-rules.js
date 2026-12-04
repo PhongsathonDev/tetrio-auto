@@ -206,6 +206,22 @@ function runRuleTests() {
     assert.strictEqual(e.falling.lockResets, 0);
   });
 
+  test("DAS/ARR finesse: holding moveLeft reaches wall with 1 key and 0 faults", () => {
+    const e = new TetrioSimEngine({ seed: 1, dasMs: 133, arrMs: 33 });
+    e.falling = { type: "o", x: 4, y: 17.98, r: 0, locking: 0, lockResets: 0, lowestRow: 18 };
+    e.pushInput("keydown", { key: "moveLeft", subframe: 0.2 });
+    let t = 0;
+    for (let i = 0; i < 20; i++) {
+      t += 1000 / 60;
+      e.stepFrame(t);
+    }
+    e.pushInput("keyup", { key: "moveLeft", subframe: 0.5 });
+    e.pushInput("keydown", { key: "hardDrop", subframe: 0.7 });
+    e.stepFrame(t + 1000 / 60);
+    assert.strictEqual(e.stats.moveKeys, 1);
+    assert.strictEqual(e.stats.finesseFaults, 0);
+  });
+
   let failed = 0;
   for (const r of results) {
     if (r.pass) console.log(`  PASS  ${r.name}`);
