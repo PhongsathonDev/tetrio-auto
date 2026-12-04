@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 
 use crate::engine::{Key, TetrioSimEngine};
-use crate::planner::{HumanStyleCfg, StrategyKind, choose_placement, hold_margin_adjust};
-use crate::rules::{Piece, Rng};
+use crate::planner::{
+    BitBoard, GravitySearchCtx, HumanStyleCfg, PlanStep, StrategyKind, choose_placement,
+    hold_margin_adjust,
+};
+use crate::rules::{Piece, Rng, get_kick_table};
 
 #[derive(Clone)]
 pub struct BotCfg {
@@ -100,6 +103,8 @@ struct BotPlan {
     tspin: Option<TSpinState>,
     pre_drop_paused: bool,
     use180: bool,
+    path: Option<Vec<PlanStep>>,
+    path_idx: usize,
 }
 
 pub struct BotPlayer {
@@ -114,12 +119,18 @@ pub struct BotPlayer {
     stuck: i32,
     pub stuck_drops: i32,
     next_at: f64,
+    last_key_at: f64,
     move_streak: i32,
     move_dir: i32,
     soft_drop_held: bool,
     combo: i32,
     b2b: i32,
     prev_lines: i32,
+    est_gravity: f64,
+    last_y: Option<f64>,
+    last_y_at: f64,
+    last_y_serial: i32,
+    is_replan: bool,
     pub next_loop_at: f64,
 }
 
@@ -137,12 +148,18 @@ impl BotPlayer {
             stuck: 0,
             stuck_drops: 0,
             next_at: 0.0,
+            last_key_at: -1000.0,
             move_streak: 0,
             move_dir: 0,
             soft_drop_held: false,
             combo: 0,
             b2b: 0,
             prev_lines: 0,
+            est_gravity: 0.02,
+            last_y: None,
+            last_y_at: 0.0,
+            last_y_serial: -1,
+            is_replan: false,
             next_loop_at: 8.0,
         }
     }
@@ -181,9 +198,62 @@ impl BotPlayer {
         self.next_at = 0.0;
         self.move_streak = 0;
         self.move_dir = 0;
+        self.is_replan = false;
+    }
+
+    fn record_send_time(&mut self, eng: &TetrioSimEngine) {
+        self.last_key_at = eng.now_ms;
+    }
+
+    fn compute_clearance(bb: &BitBoard, piece: Piece, r: usize, x: i32, cur_y: i32) -> i32 {
+        let cells = piece.cells(r);
+        let mut fy = cur_y;
+        while bb.fits(&cells, x, fy + 1) {
+            fy += 1;
+        }
+        (fy - cur_y).max(0)
+    }
+
+    fn can_apply_step(
+        bb: &BitBoard,
+        piece: Piece,
+        r: usize,
+        x: i32,
+        cur_y: i32,
+        step: PlanStep,
+    ) -> bool {
+        let cells = piece.cells(r);
+        match step {
+            PlanStep::MoveLeft => bb.fits(&cells, x - 1, cur_y),
+            PlanStep::MoveRight => bb.fits(&cells, x + 1, cur_y),
+            PlanStep::RotateCW | PlanStep::RotateCCW | PlanStep::Rotate180 => {
+                let dr = match step {
+                    PlanStep::RotateCW => 1,
+                    PlanStep::RotateCCW => 3,
+                    PlanStep::Rotate180 => 2,
+                    _ => 0,
+                };
+                let nr = (r + dr) % 4;
+                let n_cells = piece.cells(nr);
+                get_kick_table(piece, r, nr)
+                    .into_iter()
+                    .any(|(kx, ky)| bb.fits(&n_cells, x + kx, cur_y + ky))
+            }
+        }
+    }
+
+    fn step_to_key(step: PlanStep) -> Key {
+        match step {
+            PlanStep::MoveLeft => Key::MoveLeft,
+            PlanStep::MoveRight => Key::MoveRight,
+            PlanStep::RotateCW => Key::RotateCW,
+            PlanStep::RotateCCW => Key::RotateCCW,
+            PlanStep::Rotate180 => Key::Rotate180,
+        }
     }
 
     fn send(&mut self, eng: &mut TetrioSimEngine, keys: &[Key]) {
+        self.last_key_at = eng.now_ms;
         if self.cfg.is_human && keys.len() == 1 {
             let down = ((0.08 + self.rng.next_f64() * 0.28) * 100.0).round() / 100.0;
             let up =
@@ -217,6 +287,9 @@ impl BotPlayer {
                 self.combo = 0;
                 self.b2b = 0;
                 self.prev_lines = total_lines;
+                self.est_gravity = 0.02;
+                self.last_y = None;
+                self.last_y_serial = -1;
             } else {
                 let cleared = (total_lines - self.prev_lines).max(0);
                 self.prev_lines = total_lines;
@@ -249,6 +322,34 @@ impl BotPlayer {
             return;
         };
 
+        // Measure falling speed from live piece.y deltas (independent of private fields).
+        if self.last_y_serial != serial {
+            self.last_y_serial = serial;
+            self.last_y = Some(piece.y);
+            self.last_y_at = now_ms;
+            if !self.soft_drop_held && piece.y >= 20.0 && piece.locking > 0 {
+                self.est_gravity = self.est_gravity.max(20.0);
+            }
+        } else if !self.soft_drop_held && piece.locking == 0 {
+            if let Some(py) = self.last_y
+                && piece.y > py + 0.001
+                && now_ms > self.last_y_at
+            {
+                let dt_frames = (now_ms - self.last_y_at) / (1000.0 / 60.0);
+                let sample_g = (piece.y - py) / dt_frames.max(0.1);
+                if sample_g > self.est_gravity {
+                    self.est_gravity = 0.25 * self.est_gravity + 0.75 * sample_g;
+                } else {
+                    self.est_gravity = 0.7 * self.est_gravity + 0.3 * sample_g;
+                }
+            }
+            self.last_y = Some(piece.y);
+            self.last_y_at = now_ms;
+        } else {
+            self.last_y = Some(piece.y);
+            self.last_y_at = now_ms;
+        }
+
         let is_human = self.cfg.is_human;
         let style_cfg = self.cfg.style_cfg;
         let min_act = if strict_net { 34.0 } else { 6.0 };
@@ -256,7 +357,15 @@ impl BotPlayer {
         let ack_timeout = if strict_net { 500.0 } else { 180.0 };
         let max_batch = if strict_net || is_human { 1 } else { 10 };
 
-        if now_ms < self.next_at {
+        let early_lock_wakeup = piece.locking >= 14
+            && self.pending.is_none()
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|pl| piece.x != pl.x || piece.r != pl.r)
+            && (!is_human || now_ms - self.last_key_at >= 36.0);
+
+        if now_ms < self.next_at && !early_lock_wakeup {
             return;
         }
 
@@ -266,10 +375,20 @@ impl BotPlayer {
                 PendingKind::Rotate => piece.r as i32 != pend.from_val,
             };
             if !done {
-                if now_ms - pend.at_ms < ack_timeout {
+                let fast_blocked = !strict_net
+                    && (piece.locking > 0 || self.est_gravity >= 0.25)
+                    && now_ms - pend.at_ms >= 35.0;
+                if !fast_blocked && now_ms - pend.at_ms < ack_timeout {
                     return;
                 }
                 self.pending = None;
+                if self.est_gravity >= 0.25 || piece.locking > 0 {
+                    self.release_soft_drop(eng);
+                    self.plan = None;
+                    self.is_replan = true;
+                    self.stuck = 0;
+                    return;
+                }
                 self.stuck += 1;
                 if let Some(pl) = &mut self.plan
                     && pl.pre_moves > 0
@@ -302,6 +421,84 @@ impl BotPlayer {
             let next_type = eng.bag.front().copied();
             let next_next_type = eng.bag.get(1).copied();
 
+            let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
+            let clearance = Self::compute_clearance(&bb, piece.piece, piece.r, piece.x, cur_y);
+            let g = self.est_gravity;
+            let avail_frames = if piece.locking > 0 {
+                f64::from((30 - piece.locking).max(0))
+            } else if g > 0.05 {
+                (f64::from(clearance) / g) + 18.0
+            } else {
+                999.0
+            };
+            let urgent = avail_frames < 55.0 || piece.locking > 0 || g >= 0.25;
+            let use_bfs = self.is_replan || piece.locking > 0 || clearance <= 6 || g >= 0.25;
+
+            let step_ms = if is_human { act * 0.85 } else { act };
+            let step_frames = (step_ms / (1000.0 / 60.0)).max(1.0);
+            let fall_per_step = if g >= 4.0 {
+                40
+            } else if g >= 0.15 {
+                (g * step_frames).round().max(1.0) as i32
+            } else {
+                0
+            };
+
+            let mut pre_think_ms = 0.0;
+            if is_human && !self.is_replan {
+                let hf = 1.0 + ((stack_height as f64 / visible_h as f64) * 0.35).min(0.35);
+                let hd = if self.hold_used == serial { 0.65 } else { 1.0 };
+                let mut think =
+                    act * self.bell_random(style_cfg.think_min, style_cfg.think_max) * hf * hd;
+                if !urgent && self.rng.next_f64() < style_cfg.pause_chance {
+                    let ps = (act / 55.0).clamp(0.35, 1.4);
+                    think += self.bell_random(style_cfg.pause_min, style_cfg.pause_max) * ps;
+                }
+                if urgent {
+                    let factor = ((avail_frames - 22.0) / 33.0).clamp(0.0, 1.0);
+                    think *= factor;
+                }
+                let base_floor = if strict_net { 34.0 } else { 18.0 };
+                let urgent_floor = if urgent {
+                    (act * style_cfg.think_min * 0.25).min(65.0)
+                } else {
+                    0.0
+                };
+                pre_think_ms = think.max(base_floor).max(urgent_floor);
+            }
+
+            let init_drop = if use_bfs && g >= 0.15 && piece.locking == 0 {
+                if g >= 4.0 {
+                    40
+                } else {
+                    (g * (pre_think_ms / (1000.0 / 60.0))).floor() as i32
+                }
+            } else {
+                0
+            };
+            let mut search_y = cur_y;
+            if init_drop > 0 {
+                let cells = piece.piece.cells(piece.r);
+                let mut d = 0;
+                while d < init_drop && bb.fits(&cells, piece.x, search_y + 1) {
+                    search_y += 1;
+                    d += 1;
+                }
+            }
+
+            let gctx = if use_bfs {
+                Some(GravitySearchCtx {
+                    cur_x: piece.x,
+                    cur_y: search_y,
+                    cur_r: piece.r,
+                    fall_per_step,
+                    allow_180: eng.allow180,
+                    max_floor_steps: (14 - piece.lock_resets).clamp(2, 12),
+                })
+            } else {
+                None
+            };
+
             let Some(best) = choose_placement(
                 &bb,
                 piece.piece,
@@ -311,7 +508,7 @@ impl BotPlayer {
                 next_next_type,
                 strat,
                 self.cfg.lookahead,
-                allow_tucks,
+                allow_tucks && !use_bfs,
                 allow_tspin,
                 is_human,
                 &style_cfg,
@@ -321,12 +518,13 @@ impl BotPlayer {
                 self.b2b,
                 serial,
                 false,
+                gctx,
                 &mut self.rng,
             ) else {
                 return;
             };
 
-            if !eng.holdlocked && self.hold_used != serial {
+            if !self.is_replan && !eng.holdlocked && self.hold_used != serial {
                 let alt = eng.hold.or(next_type);
                 let mut should_hold = false;
                 let p_upper = piece.piece.upper();
@@ -334,6 +532,7 @@ impl BotPlayer {
                 let hold_upper_ctx = eng.hold.map_or("", Piece::upper);
 
                 if is_human
+                    && !urgent
                     && !strat.strict_opener()
                     && serial < 2
                     && eng.hold.is_none()
@@ -356,6 +555,19 @@ impl BotPlayer {
                     } else {
                         eng.bag.get(2).copied()
                     };
+                    let alt_gctx = if g >= 0.25 {
+                        let spawn_y = if bb.fits(&ap.cells(0), 4, 18) { 18 } else { 17 };
+                        Some(GravitySearchCtx {
+                            cur_x: 4,
+                            cur_y: spawn_y,
+                            cur_r: 0,
+                            fall_per_step,
+                            allow_180: eng.allow180,
+                            max_floor_steps: 12,
+                        })
+                    } else {
+                        None
+                    };
                     if let Some(alt_best) = choose_placement(
                         &bb,
                         ap,
@@ -375,6 +587,7 @@ impl BotPlayer {
                         self.b2b,
                         serial,
                         true,
+                        alt_gctx,
                         &mut self.rng,
                     ) {
                         let base_margin =
@@ -409,10 +622,12 @@ impl BotPlayer {
 
                 if should_hold {
                     self.send(eng, &[Key::Hold]);
+                    self.record_send_time(eng);
                     self.hold_used = serial;
                     self.move_streak = 0;
                     self.move_dir = 0;
-                    self.next_at = now_ms + self.step_delay(act, strict_net, 1.15, 10.0);
+                    self.next_at = now_ms
+                        + self.step_delay(act, strict_net, if urgent { 0.55 } else { 1.15 }, 10.0);
                     let _ = alt_upper;
                     return;
                 }
@@ -421,6 +636,8 @@ impl BotPlayer {
             let w = eng.width as i32;
             let dx_abs = (best.x - piece.x).abs();
             let can_pre_move = is_human
+                && !urgent
+                && best.path.is_none()
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && dx_abs >= 2
@@ -432,6 +649,8 @@ impl BotPlayer {
 
             let mut overshoot_x = None;
             if is_human
+                && !urgent
+                && best.path.is_none()
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && !can_pre_move
@@ -474,6 +693,7 @@ impl BotPlayer {
                 last_drop_y: None,
             });
             let use180 = !is_human || self.rng.next_f64() < style_cfg.use180_chance;
+            self.is_replan = false;
             self.plan = Some(BotPlan {
                 r: best.r,
                 x: best.x,
@@ -482,23 +702,16 @@ impl BotPlayer {
                 overshoot_x,
                 tuck,
                 tspin,
-                pre_drop_paused: false,
+                pre_drop_paused: urgent,
                 use180,
+                path: best.path,
+                path_idx: 0,
             });
 
-            if is_human {
-                let hf = 1.0 + ((stack_height as f64 / visible_h as f64) * 0.35).min(0.35);
-                let hd = if self.hold_used == serial { 0.65 } else { 1.0 };
-                let mut think =
-                    act * self.bell_random(style_cfg.think_min, style_cfg.think_max) * hf * hd;
-                if self.rng.next_f64() < style_cfg.pause_chance {
-                    let ps = (act / 55.0).clamp(0.35, 1.4);
-                    think += self.bell_random(style_cfg.pause_min, style_cfg.pause_max) * ps;
-                }
-                let min_think = if strict_net { 34.0 } else { 18.0 };
-                self.next_at = now_ms + think.max(min_think);
+            if is_human && pre_think_ms > 0.0 {
+                self.next_at = now_ms + pre_think_ms;
+                return;
             }
-            return;
         }
 
         let Some(pl) = self.plan.as_mut() else {
@@ -506,6 +719,63 @@ impl BotPlayer {
         };
         if piece.piece != pl.piece {
             self.plan = None;
+            return;
+        }
+
+        // BFS path-guided execution (high gravity / replan / 20G).
+        if let Some(step) = pl.path.as_ref().and_then(|p| p.get(pl.path_idx).copied()) {
+            let bb = eng.bitboard();
+            let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
+            if !Self::can_apply_step(&bb, piece.piece, piece.r, piece.x, cur_y, step) {
+                // Path blocked by faster drop: replan immediately from current position!
+                self.plan = None;
+                self.is_replan = true;
+                return;
+            }
+            let key = Self::step_to_key(step);
+            let is_move = matches!(step, PlanStep::MoveLeft | PlanStep::MoveRight);
+            let from_val = if is_move { piece.x } else { piece.r as i32 };
+            pl.path_idx += 1;
+
+            self.send(eng, &[key]);
+            self.record_send_time(eng);
+            self.pending = Some(PendingAction {
+                kind: if is_move {
+                    PendingKind::Move
+                } else {
+                    PendingKind::Rotate
+                },
+                at_ms: now_ms,
+                from_val,
+            });
+            let mult = if is_human {
+                if is_move {
+                    let dir = if step == PlanStep::MoveRight { 1 } else { -1 };
+                    self.move_streak = if self.move_dir == dir {
+                        self.move_streak + 1
+                    } else {
+                        1
+                    };
+                    self.move_dir = dir;
+                    match self.move_streak {
+                        1 => 0.88,
+                        2 => 0.78,
+                        _ => style_cfg.arr_factor,
+                    }
+                } else {
+                    self.move_streak = 0;
+                    0.82
+                }
+            } else {
+                1.0
+            };
+            self.next_at = now_ms + self.step_delay(act, strict_net, mult, 11.0);
+            return;
+        }
+        if pl.path.is_some() && (piece.x != pl.x || piece.r != pl.r) {
+            // Path finished: verify we actually reached target (x, r); if not, replan!
+            self.plan = None;
+            self.is_replan = true;
             return;
         }
 
@@ -749,7 +1019,7 @@ impl BotPlayer {
             return;
         }
 
-        if is_human && !self.plan.as_ref().unwrap().pre_drop_paused {
+        if is_human && !self.plan.as_ref().unwrap().pre_drop_paused && piece.locking < 14 {
             self.plan.as_mut().unwrap().pre_drop_paused = true;
             let mult = self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max);
             self.next_at = now_ms + self.step_delay(act, strict_net, mult, 12.0);

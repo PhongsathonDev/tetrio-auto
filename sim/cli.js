@@ -23,6 +23,7 @@ function parseArgs(argv) {
     style: "balanced",
     speedMs: 135,
     sdf: 6,
+    gravity: 0.02,
     net: "keyboard",
     scenario: "40l",
     seeds: 5,
@@ -55,6 +56,7 @@ function parseArgs(argv) {
     else if (a === "--style") opts.style = next();
     else if (a === "--speed") opts.speedMs = Number(next());
     else if (a === "--sdf") opts.sdf = Number(next());
+    else if (a === "--gravity") opts.gravity = Number(next());
     else if (a === "--net") opts.net = next();
     else if (a === "--scenario") opts.scenario = next();
     else if (a === "--seeds") opts.seeds = Number(next());
@@ -173,6 +175,7 @@ function runDuelSuite(opts) {
     version: readManifestVersion(),
     opts: {
       sdf: opts.sdf,
+      gravity: opts.gravity,
       net: opts.net,
       messiness: opts.messiness,
       garbageCap: opts.garbageCap,
@@ -217,6 +220,7 @@ function runSuite(opts) {
       const eng = new TetrioSimEngine({
         seed,
         sdf: opts.sdf,
+        gravity: opts.gravity,
         net: opts.net,
         allow180: opts.allow180,
         allMiniPlus: opts.allMiniPlus,
@@ -244,6 +248,7 @@ function runSuite(opts) {
       scenario: opts.scenario,
       mode: `${opts.mode}/${opts.style}@${opts.speedMs}ms`,
       sdf: opts.sdf,
+      gravity: opts.gravity,
       net: opts.net,
       messiness: opts.messiness,
       wallMs,
@@ -277,6 +282,7 @@ function runSuite(opts) {
       style: opts.style,
       speedMs: opts.speedMs,
       sdf: opts.sdf,
+      gravity: opts.gravity,
       net: opts.net,
       scenario: opts.scenario,
       messiness: opts.messiness,

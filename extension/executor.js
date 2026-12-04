@@ -21,7 +21,7 @@
     bellRandom,
     jitterDelay
   } = core;
-  const { fits, evalBoard, boardMetrics, placements, choosePlacement } = core.planner;
+  const { fits, evalBoard, boardMetrics, placements, choosePlacement, getPieceKicks } = core.planner;
 
   const pendingKeyups = new Map();
   const lastKeyupMap = new Map();
@@ -163,6 +163,7 @@
         downExactFrame: downInfo.exactFrame,
         minFrames: dwell.minFrames
       });
+      bot.lastKeyAt = now;
       return true;
     }
     // Different tenth-frame subframes keep batch events ordered inside Bot mode.
@@ -173,6 +174,7 @@
       game.esm.Push("keydown", { key: keys[i], subframe });
       game.esm.Push("keyup", { key: keys[i], subframe });
     }
+    bot.lastKeyAt = performance.now();
     return true;
   }
 
@@ -188,6 +190,7 @@
     pending: null,
     stuck: 0,
     nextAt: 0,
+    lastKeyAt: -1000,
     moveStreak: 0,
     moveDir: 0,
     moveHeldKey: null,
@@ -208,6 +211,12 @@
     prevLines: 0,
     pieces: 0,
     firstAt: 0,
+    estGravity: 0.02,
+    lastY: null,
+    lastYAt: 0,
+    lastYSerial: -1,
+    isReplan: false,
+    stallResets: 0,
     lastUI: 0,
     lastRetry: 0,
     lastReselect: 0,
@@ -266,6 +275,7 @@
     bot.moveHeldDownExactFrame = null;
     bot.moveHeldMoved = false;
     bot.moveHeldReleaseAt = 0;
+    bot.lastKeyAt = now;
     return true;
   }
 
@@ -280,6 +290,32 @@
     bot.nextAt = 0;
     bot.moveStreak = 0;
     bot.moveDir = 0;
+    bot.isReplan = false;
+    bot.stallResets = 0;
+  }
+
+  function computeClearance(board, game, type, r, x, curY) {
+    const cells = getPieceCells(game, type, r);
+    if (!cells) return 0;
+    let fy = curY;
+    while (fits(board, cells, x, fy + 1)) fy++;
+    return Math.max(0, fy - curY);
+  }
+
+  function canApplyStep(game, board, type, r, x, curY, stepKey) {
+    const cells = getPieceCells(game, type, r);
+    if (!cells) return false;
+    if (stepKey === "moveLeft") return fits(board, cells, x - 1, curY);
+    if (stepKey === "moveRight") return fits(board, cells, x + 1, curY);
+    const dr = stepKey === "rotateCW" ? 1 : stepKey === "rotateCCW" ? 3 : 2;
+    const nr = (r + dr) & 3;
+    const nCells = getPieceCells(game, type, nr);
+    if (!nCells) return false;
+    const kicks = getPieceKicks(type, r, nr);
+    for (let k = 0; k < kicks.length; k++) {
+      if (fits(board, nCells, x + kicks[k][0], curY + kicks[k][1])) return true;
+    }
+    return false;
   }
 
   function getPieceCells(game, type, r) {
@@ -288,7 +324,7 @@
     return def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
   }
 
-  function findDasTarget(game, board, type, r, fromX, targetX, pyCeil) {
+  function findDasTarget(game, board, type, r, fromX, targetX, pyCeil, estGravity = 0.02) {
     const dx = targetX - fromX;
     if (Math.abs(dx) < 3) return null;
     const cells = getPieceCells(game, type, r);
@@ -305,13 +341,29 @@
     const dir = dx > 0 ? 1 : -1;
     const wallX = dir < 0 ? minX : maxX;
     if (targetX !== wallX && targetX !== wallX - dir) return null;
+    if (estGravity >= 4.0) {
+      let simY = pyCeil;
+      for (let tx = fromX; ; tx += dir) {
+        if (!fits(board, cells, tx, simY)) return null;
+        while (fits(board, cells, tx, simY + 1)) simY++;
+        if (tx === wallX) break;
+      }
+      return { key: dir > 0 ? "moveRight" : "moveLeft", wallX };
+    }
+    const extraFall = Math.min(3, Math.max(1, Math.ceil(estGravity * 8)));
+    let simY = pyCeil;
     for (let tx = fromX; ; tx += dir) {
-      if (
-        !fits(board, cells, tx, pyCeil) ||
-        !fits(board, cells, tx, pyCeil + 1) ||
-        !fits(board, cells, tx, pyCeil + 2)
-      ) {
-        return null;
+      if (!fits(board, cells, tx, simY)) return null;
+      if (estGravity < 0.15) {
+        if (!fits(board, cells, tx, pyCeil + 1) || !fits(board, cells, tx, pyCeil + 2)) {
+          return null;
+        }
+      } else {
+        let dropped = 0;
+        while (dropped < extraFall && fits(board, cells, tx, simY + 1)) {
+          simY++;
+          dropped++;
+        }
       }
       if (tx === wallX) break;
     }
@@ -336,6 +388,7 @@
     bot.moveHeldDownExactFrame = exactFrame;
     bot.moveHeldMoved = false;
     bot.moveHeldReleaseAt = 0;
+    bot.lastKeyAt = now;
     return true;
   }
 
@@ -447,6 +500,9 @@
         bot.b2b = 0;
         bot.prevLines = totalLines;
         bot.thoughtSerial = -1;
+        bot.estGravity = 0.02;
+        bot.lastY = null;
+        bot.lastYSerial = -1;
       } else {
         const cleared = Math.max(0, totalLines - bot.prevLines);
         bot.prevLines = totalLines;
@@ -481,6 +537,34 @@
       return;
     }
 
+    // Measure falling speed from live piece.y deltas (works across solo/Zenith/Master/online).
+    const curLk = piece.locking || 0;
+    if (typeof piece.y === "number") {
+      if (bot.lastYSerial !== serial) {
+        bot.lastYSerial = serial;
+        bot.lastY = piece.y;
+        bot.lastYAt = now;
+        if (!bot.softDropHeld && piece.y >= 20 && curLk > 0) {
+          bot.estGravity = Math.max(bot.estGravity, 20);
+        }
+      } else if (!bot.softDropHeld && curLk === 0) {
+        if (bot.lastY != null && piece.y > bot.lastY + 0.001 && now > bot.lastYAt) {
+          const dtFrames = (now - bot.lastYAt) / (1000 / 60);
+          const sampleG = (piece.y - bot.lastY) / Math.max(0.1, dtFrames);
+          if (sampleG > bot.estGravity) {
+            bot.estGravity = 0.25 * bot.estGravity + 0.75 * sampleG;
+          } else {
+            bot.estGravity = 0.7 * bot.estGravity + 0.3 * sampleG;
+          }
+        }
+        bot.lastY = piece.y;
+        bot.lastYAt = now;
+      } else {
+        bot.lastY = piece.y;
+        bot.lastYAt = now;
+      }
+    }
+
     const isHuman = settings.mode === "human";
     const styleCfg = HUMAN_STYLES[settings.humanStyle] || HUMAN_STYLES.balanced;
     const minAct = strictNet ? 34 : MIN_ACT_MS;
@@ -499,7 +583,15 @@
       return Math.max(strictNet ? 36 : floorMs, jitterDelay(act * mult, 0.24));
     };
 
-    if (now < bot.nextAt) return;
+    const earlyLockWakeup =
+      curLk >= 14 &&
+      !bot.pending &&
+      !hasHeldMoveKey() &&
+      bot.plan &&
+      (piece.x !== bot.plan.x || piece.r !== bot.plan.r) &&
+      (!isHuman || now - bot.lastKeyAt >= 36);
+
+    if (now < bot.nextAt && !earlyLockWakeup) return;
 
     // Wait for the game to acknowledge the previous action before
     // sending the next one (prevents double moves at low frame rates).
@@ -509,8 +601,18 @@
           ? piece.x !== bot.pending.fromX
           : piece.r !== bot.pending.fromR;
       if (!done) {
-        if (now - bot.pending.at < ackTimeout) return;
+        const fastBlocked =
+          !strictNet && (curLk > 0 || bot.estGravity >= 0.25) && now - bot.pending.at >= 35;
+        if (!fastBlocked && now - bot.pending.at < ackTimeout) return;
         bot.pending = null;
+        if (bot.estGravity >= 0.25 || curLk > 0) {
+          releaseSoftDrop();
+          releaseMoveKey(true);
+          bot.plan = null;
+          bot.isReplan = true;
+          bot.stuck = 0;
+          return;
+        }
         bot.stuck++;
         if (bot.plan && bot.plan.preMoves > 0) {
           bot.plan.preMoves = 0;
@@ -519,6 +621,7 @@
           releaseSoftDrop();
           releaseMoveKey(true);
           if (!send(game, ["hardDrop"], isHuman)) return;
+          bot.lastKeyAt = now;
           bot.dropped = true;
           bot.droppedAt = now;
           bot.status = "dropped (stuck)";
@@ -587,6 +690,7 @@
 
     if (!bot.plan) {
       const visibleH = S.setoptions && S.setoptions.boardheight ? S.setoptions.boardheight : 20;
+      const boardH = S.board ? S.board.length : 40;
       const { stackHeight, holes } = boardMetrics(S.board);
 
       const strat = getStrategy(settings.strategy);
@@ -596,6 +700,75 @@
       const holdUpper = S.hold ? String(S.hold).toUpperCase() : "";
       const nextType = S.bag && S.bag.length ? S.bag[0] : null;
       const nextNextType = S.bag && S.bag.length > 1 ? S.bag[1] : null;
+
+      const curY = Math.max(0, Math.min(boardH - 1, Math.ceil(piece.y || 0)));
+      const clearance = computeClearance(S.board, game, piece.type, piece.r, piece.x, curY);
+      const g = bot.estGravity;
+      const availFrames =
+        curLk > 0 ? Math.max(0, 30 - curLk) : g > 0.05 ? clearance / g + 18 : 999;
+      const urgent = availFrames < 55 || curLk > 0 || g >= 0.25;
+      const useBfs = bot.isReplan || curLk > 0 || clearance <= 6 || g >= 0.25;
+
+      const stepMs = isHuman ? act * 0.85 : act;
+      const stepFrames = Math.max(1, stepMs / (1000 / 60));
+      const fallPerStep =
+        g >= 4 ? boardH : g >= 0.15 ? Math.max(1, Math.round(g * stepFrames)) : 0;
+
+      let preThinkMs = 0;
+      if (isHuman && !bot.isReplan && bot.thoughtSerial !== serial) {
+        const heightFactor = 1 + Math.min(0.35, (stackHeight / visibleH) * 0.35);
+        const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
+        let think =
+          act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
+        if (!urgent && Math.random() < styleCfg.pauseChance) {
+          const pauseScale = Math.min(1.4, Math.max(0.35, act / 55));
+          think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
+        }
+        if (urgent) {
+          const factor = Math.max(0, Math.min(1, (availFrames - 22) / 33));
+          think *= factor;
+        }
+        const baseFloor = strictNet ? 34 : 18;
+        const urgentFloor = urgent ? Math.min(65, act * styleCfg.thinkMin * 0.25) : 0;
+        preThinkMs = Math.max(baseFloor, urgentFloor, think);
+      }
+
+      const initDrop =
+        useBfs && g >= 0.15 && curLk === 0
+          ? g >= 4
+            ? boardH
+            : Math.floor(g * (preThinkMs / (1000 / 60)))
+          : 0;
+      let searchY = curY;
+      if (initDrop > 0) {
+        const cells = getPieceCells(game, piece.type, piece.r);
+        if (cells) {
+          let d = 0;
+          while (d < initDrop && fits(S.board, cells, piece.x, searchY + 1)) {
+            searchY++;
+            d++;
+          }
+        }
+      }
+
+      const lockResetsUsed =
+        typeof piece.lockResets === "number"
+          ? piece.lockResets
+          : typeof piece.lockresets === "number"
+          ? piece.lockresets
+          : 0;
+      const allow180 = !!(S.setoptions && S.setoptions.allow180);
+      const gravityCtx = useBfs
+        ? {
+            curX: piece.x,
+            curY: searchY,
+            curR: piece.r,
+            fallPerStep,
+            allow180,
+            maxFloorSteps: Math.max(2, Math.min(12, 14 - lockResetsUsed))
+          }
+        : null;
+
       const stateCtx = {
         combo: bot.combo,
         b2b: bot.b2b,
@@ -605,7 +778,8 @@
         holdType: S.hold || null,
         nextNextType,
         prevHoles: holes,
-        prevStackHeight: stackHeight
+        prevStackHeight: stackHeight,
+        gravityCtx
       };
       const best = choosePlacement(
         game,
@@ -615,7 +789,7 @@
         nextType,
         settings.strategy,
         settings.lookahead,
-        allowTucks,
+        allowTucks && !useBfs,
         isHuman,
         styleCfg,
         stackHeight,
@@ -627,7 +801,7 @@
         return;
       }
 
-      if (!S.holdlocked && bot.holdUsed !== serial) {
+      if (!bot.isReplan && !S.holdlocked && bot.holdUsed !== serial) {
         const alt = S.hold || (S.bag && S.bag[0]);
         let shouldHold = false;
 
@@ -637,6 +811,7 @@
         const holdUpperCtx = S.hold ? String(S.hold).toUpperCase() : "";
         if (
           isHuman &&
+          !urgent &&
           !strat.strictOpener &&
           serial < 2 &&
           !S.hold &&
@@ -652,6 +827,23 @@
           const altNextNextType = S.hold
             ? (S.bag && S.bag[1]) || null
             : (S.bag && S.bag[2]) || null;
+          let altGravityCtx = null;
+          if (g >= 0.25) {
+            const altCells = getPieceCells(game, alt, 0);
+            const baseSpawnY = Math.max(0, boardH - 22);
+            const altSpawnY =
+              altCells && fits(S.board, altCells, 4, baseSpawnY)
+                ? baseSpawnY
+                : Math.max(0, baseSpawnY - 1);
+            altGravityCtx = {
+              curX: 4,
+              curY: altSpawnY,
+              curR: 0,
+              fallPerStep,
+              allow180,
+              maxFloorSteps: 12
+            };
+          }
           const altBest = choosePlacement(
             game,
             S.board,
@@ -670,7 +862,8 @@
               holdUpper: pUpper,
               holdType: piece.type,
               nextNextType: altNextNextType,
-              isHoldEval: true
+              isHoldEval: true,
+              gravityCtx: altGravityCtx
             }
           );
           if (altBest) {
@@ -709,11 +902,12 @@
 
         if (shouldHold) {
           if (!send(game, ["hold"], isHuman)) return;
+          bot.lastKeyAt = now;
           bot.holdUsed = serial;
           bot.moveStreak = 0;
           bot.moveDir = 0;
           bot.status = "hold";
-          bot.nextAt = now + stepDelay(1.15);
+          bot.nextAt = now + stepDelay(urgent ? 0.55 : 1.15);
           return;
         }
       }
@@ -725,12 +919,15 @@
       const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
       const wantsDas =
         useDas &&
+        !best.path &&
         !best.tuck &&
         !best.tspin &&
-        !!findDasTarget(game, S.board, piece.type, best.r, piece.x, best.x, pyCeil);
+        !!findDasTarget(game, S.board, piece.type, best.r, piece.x, best.x, pyCeil, g);
 
       const canPreMove =
         isHuman &&
+        !urgent &&
+        !best.path &&
         !wantsDas &&
         !best.tuck &&
         !best.tspin &&
@@ -744,6 +941,8 @@
       let overshootX = null;
       if (
         isHuman &&
+        !urgent &&
+        !best.path &&
         !wantsDas &&
         !best.tuck &&
         !best.tspin &&
@@ -764,6 +963,7 @@
         }
       }
 
+      bot.isReplan = false;
       bot.plan = {
         r: best.r,
         x: best.x,
@@ -787,31 +987,129 @@
               dropAt: 0
             }
           : null,
-        preDropPaused: false,
+        preDropPaused: urgent,
         use180: !isHuman || Math.random() < styleCfg.use180Chance,
-        useDas
+        useDas,
+        path: best.path || null,
+        pathIdx: 0
       };
       bot.status = "playing";
 
-      if (isHuman && bot.thoughtSerial !== serial) {
+      if (isHuman && preThinkMs > 0) {
         bot.thoughtSerial = serial;
-        // Human reaction/recognition pause before acting on a newly spawned piece.
-        const heightFactor = 1 + Math.min(0.35, (stackHeight / visibleH) * 0.35);
-        const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
-        let think =
-          act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
-        if (Math.random() < styleCfg.pauseChance) {
-          const pauseScale = Math.min(1.4, Math.max(0.35, act / 55));
-          think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
-        }
-        bot.nextAt = now + Math.max(strictNet ? 34 : 18, think);
+        bot.nextAt = now + preThinkMs;
+        return;
       }
-      return;
+      if (!isHuman || !bot.plan.path) {
+        return;
+      }
     }
 
     if (piece.type !== bot.plan.type) {
       bot.plan = null;
       return;
+    }
+
+    if (bot.plan.path) {
+      const path = bot.plan.path;
+      if (bot.plan.pathIdx < path.length) {
+        const stepKey = path[bot.plan.pathIdx];
+        const boardH = S.board ? S.board.length : 40;
+        const curY = Math.max(0, Math.min(boardH - 1, Math.ceil(piece.y || 0)));
+        if (!canApplyStep(game, S.board, piece.type, piece.r, piece.x, curY, stepKey)) {
+          bot.plan = null;
+          bot.isReplan = true;
+          return;
+        }
+        // Use DAS slide if all remaining path steps are identical horizontal moves to wallX / wallX - dir.
+        if (
+          bot.plan.useDas &&
+          (isHuman || strictNet) &&
+          (stepKey === "moveLeft" || stepKey === "moveRight") &&
+          path.length - bot.plan.pathIdx >= 3 &&
+          piece.r === bot.plan.r
+        ) {
+          let allSame = true;
+          for (let k = bot.plan.pathIdx; k < path.length; k++) {
+            if (path[k] !== stepKey) {
+              allSame = false;
+              break;
+            }
+          }
+          if (allSame) {
+            const dasInfo = findDasTarget(
+              game,
+              S.board,
+              piece.type,
+              piece.r,
+              piece.x,
+              bot.plan.x,
+              curY,
+              bot.estGravity
+            );
+            if (
+              dasInfo &&
+              dasInfo.wallX === bot.plan.x &&
+              startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman || strictNet)
+            ) {
+              bot.plan.pathIdx = path.length;
+              return;
+            }
+          }
+        }
+        if (isHuman && !canPressHumanKey(game, stepKey, now)) {
+          const lockResetsUsed =
+            typeof piece.lockResets === "number"
+              ? piece.lockResets
+              : typeof piece.lockresets === "number"
+              ? piece.lockresets
+              : 0;
+          if (!strictNet && curLk >= 24 && bot.stallResets < 3 && lockResetsUsed < 12) {
+            for (const stallKey of ["rotateCW", "rotateCCW"]) {
+              if (
+                canPressHumanKey(game, stallKey, now) &&
+                canApplyStep(game, S.board, piece.type, piece.r, piece.x, curY, stallKey) &&
+                send(game, [stallKey], isHuman)
+              ) {
+                bot.lastKeyAt = now;
+                bot.stallResets++;
+                bot.plan = null;
+                bot.isReplan = true;
+                bot.nextAt = now + stepDelay(0.65, 16);
+                return;
+              }
+            }
+          }
+          return;
+        }
+        const isMove = stepKey === "moveLeft" || stepKey === "moveRight";
+        const fromVal = isMove ? piece.x : piece.r;
+        if (!send(game, [stepKey], isHuman)) return;
+        bot.lastKeyAt = now;
+        bot.plan.pathIdx++;
+        bot.pending = { kind: isMove ? "move" : "rotate", at: now, fromX: fromVal, fromR: fromVal };
+        if (isHuman) {
+          if (isMove) {
+            const dir = stepKey === "moveRight" ? 1 : -1;
+            bot.moveStreak = bot.moveDir === dir ? bot.moveStreak + 1 : 1;
+            bot.moveDir = dir;
+            const mult =
+              bot.moveStreak === 1 ? 0.88 : bot.moveStreak === 2 ? 0.78 : styleCfg.arrFactor;
+            bot.nextAt = now + stepDelay(mult, 11);
+          } else {
+            bot.moveStreak = 0;
+            bot.nextAt = now + stepDelay(0.82, 16);
+          }
+        } else {
+          bot.nextAt = now + act;
+        }
+        return;
+      }
+      if (piece.x !== bot.plan.x || piece.r !== bot.plan.r) {
+        bot.plan = null;
+        bot.isReplan = true;
+        return;
+      }
     }
 
     if (bot.plan.preMoves > 0 && piece.x !== bot.plan.x && piece.r !== bot.plan.r) {
@@ -1039,7 +1337,8 @@
           piece.r,
           piece.x,
           bot.plan.x,
-          pyCeil
+          pyCeil,
+          bot.estGravity
         );
         if (dasInfo) {
           if (startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman || strictNet)) {
@@ -1069,7 +1368,7 @@
       return;
     }
 
-    if (isHuman && !bot.plan.preDropPaused && (piece.locking || 0) < 16) {
+    if (isHuman && !bot.plan.preDropPaused && (piece.locking || 0) < 14) {
       bot.plan.preDropPaused = true;
       bot.nextAt = now + stepDelay(bellRandom(styleCfg.preDropMin, styleCfg.preDropMax), 12);
       return;
@@ -1084,6 +1383,7 @@
     }
 
     if (!send(game, ["hardDrop"], isHuman)) return;
+    bot.lastKeyAt = now;
     bot.dropped = true;
     bot.droppedAt = now;
     bot.pieces++;

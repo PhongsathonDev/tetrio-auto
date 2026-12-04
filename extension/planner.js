@@ -223,6 +223,24 @@
     [[0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]]
   ];
 
+  const I_SRS_PLUS_KICKS = {
+    "0->1": [[0, 0], [1, 0], [-2, 0], [-2, 1], [1, -2]],
+    "1->0": [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
+    "1->2": [[0, 0], [-1, 0], [2, 0], [-1, -2], [2, 1]],
+    "2->1": [[0, 0], [1, 0], [-2, 0], [1, 2], [-2, -1]],
+    "2->3": [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
+    "3->2": [[0, 0], [1, 0], [-2, 0], [1, -2], [-2, 1]],
+    "3->0": [[0, 0], [1, 0], [-2, 0], [1, 2], [-2, -1]],
+    "0->3": [[0, 0], [-1, 0], [2, 0], [2, 1], [-1, -2]]
+  };
+
+  const KICKS_180 = [
+    [[0, 0], [0, -1], [1, -1], [-1, -1], [1, 0], [-1, 0]],
+    [[0, 0], [1, 0], [1, -2], [1, -1], [0, -2], [0, -1]],
+    [[0, 0], [0, 1], [-1, -1], [1, -1], [-1, 0], [1, 0]],
+    [[0, 0], [-1, 0], [-1, -2], [-1, -1], [0, -2], [0, -1]]
+  ];
+
   function getSrsKicks(fromR, toR) {
     const d = (toR - fromR + 4) % 4;
     if (d === 1) return SRS_CW_KICKS[fromR];
@@ -231,6 +249,17 @@
       return cw.map(([dx, dy]) => [-dx, -dy]);
     }
     return [[0, 0]];
+  }
+
+  function getPieceKicks(type, fromR, toR) {
+    const upper = String(type).toUpperCase();
+    if (upper === "O") return [[0, 0]];
+    const fr = ((fromR % 4) + 4) % 4;
+    const tr = ((toR % 4) + 4) % 4;
+    const d = (tr - fr + 4) % 4;
+    if (d === 2) return KICKS_180[fr];
+    if (upper === "I") return I_SRS_PLUS_KICKS[`${fr}->${tr}`] || [[0, 0]];
+    return getSrsKicks(fr, tr);
   }
 
   function findTCenter(cells) {
@@ -466,7 +495,250 @@
     return Array.from(byCells.values());
   }
 
-  function best1PlyScore(game, board, type, strategy, stateCtx = null) {
+  function dropBy(board, cells, x, startY, maxDrop) {
+    let y = startY;
+    let dropped = 0;
+    while (dropped < maxDrop && fits(board, cells, x, y + 1)) {
+      y++;
+      dropped++;
+    }
+    return y;
+  }
+
+  function findReachablePlacements(
+    game,
+    board,
+    type,
+    strategy = DEFAULT_STRATEGY,
+    stateCtx = null,
+    gctx = null
+  ) {
+    if (
+      !board ||
+      !board.length ||
+      !board[0] ||
+      !game.fm ||
+      typeof game.fm.GetPieceDefinition !== "function" ||
+      !gctx
+    ) {
+      return [];
+    }
+    const h = board.length;
+    const w = board[0].length;
+    const byCells = new Map();
+    const baseCombo = stateCtx && typeof stateCtx.combo === "number" ? stateCtx.combo : 0;
+    const baseB2b = stateCtx && typeof stateCtx.b2b === "number" ? stateCtx.b2b : 0;
+    const pieceType = String(type).toUpperCase();
+    const piecesPlaced =
+      stateCtx && typeof stateCtx.piecesPlaced === "number" ? stateCtx.piecesPlaced : -1;
+    const holdUpper = stateCtx && stateCtx.holdUpper ? stateCtx.holdUpper : "";
+    const prevM =
+      stateCtx && typeof stateCtx.prevHoles === "number"
+        ? { holes: stateCtx.prevHoles, stackHeight: stateCtx.prevStackHeight }
+        : boardMetrics(board);
+    const isT = pieceType === "T";
+
+    const cellsRot = new Array(4);
+    const tCenters = new Array(4);
+    for (let r = 0; r < 4; r++) {
+      const def = game.fm.GetPieceDefinition(type, r, true);
+      if (!def || !def.data) return [];
+      cellsRot[r] = def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
+      tCenters[r] = isT ? findTCenter(cellsRot[r]) : null;
+    }
+
+    const curR = ((gctx.curR % 4) + 4) % 4;
+    if (!fits(board, cellsRot[curR], gctx.curX, gctx.curY)) return [];
+
+    const fallStep = Math.max(0, gctx.fallPerStep || 0);
+    const startY =
+      fallStep >= h ? dropBy(board, cellsRot[curR], gctx.curX, gctx.curY, h) : gctx.curY;
+
+    const X_OFF = 2;
+    const X_SPAN = w + 4;
+    const R_SPAN = 4;
+    const visited = new Uint8Array(X_SPAN * h * R_SPAN);
+    const stateIdx = (x, y, r) => {
+      const xi = x + X_OFF;
+      if (xi < 0 || xi >= X_SPAN || y < 0 || y >= h) return -1;
+      return (y * X_SPAN + xi) * R_SPAN + (r & 3);
+    };
+
+    const record = (r, x, y, tspinLv, path) => {
+      const cells = cellsRot[r];
+      const cellKey = cells
+        .map(([cx, cy]) => `${x + cx},${y + cy}`)
+        .sort()
+        .join(";");
+      const key = tspinLv ? `${cellKey}|ts${tspinLv}` : cellKey;
+      const prev = byCells.get(key);
+      const steps = path.length;
+      if (!prev || steps < prev.steps) {
+        const res =
+          prev ||
+          evalBoard(board, cells, x, y, strategy, {
+            tspin: tspinLv,
+            combo: baseCombo,
+            b2b: baseB2b,
+            pieceType,
+            piecesPlaced,
+            holdUpper,
+            prevHoles: prevM.holes,
+            prevStackHeight: prevM.stackHeight
+          });
+        byCells.set(key, {
+          r,
+          x,
+          y,
+          steps,
+          tuck: null,
+          tspin: null,
+          tspinLv,
+          holes: res.holes,
+          linesCleared: res.linesCleared,
+          score1: res.score,
+          score: res.score,
+          nextBoard: res.nextBoard,
+          path: path.slice()
+        });
+      }
+    };
+
+    const queue = [];
+    const sIdx = stateIdx(gctx.curX, startY, curR);
+    if (sIdx >= 0) {
+      visited[sIdx] = 1;
+      queue.push({
+        x: gctx.curX,
+        y: startY,
+        r: curR,
+        floorSteps: 0,
+        lowestY: startY,
+        lastRot: false,
+        lastTest5_90: false,
+        path: []
+      });
+    }
+
+    const maxFloorSteps = gctx.maxFloorSteps != null ? gctx.maxFloorSteps : 12;
+    const rots =
+      pieceType === "O"
+        ? []
+        : gctx.allow180
+        ? [
+            [1, "rotateCW", true],
+            [3, "rotateCCW", true],
+            [2, "rotate180", false]
+          ]
+        : [
+            [1, "rotateCW", true],
+            [3, "rotateCCW", true]
+          ];
+
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const cur = queue[qHead++];
+      const curCells = cellsRot[cur.r];
+      const ly = dropBy(board, curCells, cur.x, cur.y, h);
+      const tspinLv =
+        isT && cur.lastRot && ly === cur.y && tCenters[cur.r]
+          ? checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90)
+          : 0;
+      record(cur.r, cur.x, ly, tspinLv, cur.path);
+
+      if (cur.path.length >= 18) continue;
+      const onFloorNow = !fits(board, curCells, cur.x, cur.y + 1);
+      if (onFloorNow && cur.floorSteps >= maxFloorSteps) continue;
+
+      const moves = [
+        [-1, "moveLeft"],
+        [1, "moveRight"]
+      ];
+      for (let i = 0; i < moves.length; i++) {
+        const dx = moves[i][0];
+        const stepKey = moves[i][1];
+        const nx = cur.x + dx;
+        if (!fits(board, curCells, nx, cur.y)) continue;
+        const ny = dropBy(board, curCells, nx, cur.y, fallStep);
+        const idx = stateIdx(nx, ny, cur.r);
+        if (idx < 0 || visited[idx]) continue;
+        const nextLowest = Math.max(cur.lowestY, ny);
+        const onFloorNext = !fits(board, curCells, nx, ny + 1);
+        const nextFloorSteps =
+          ny > cur.lowestY
+            ? 0
+            : onFloorNow || onFloorNext
+            ? cur.floorSteps + 1
+            : cur.floorSteps;
+        if (onFloorNext && nextFloorSteps > maxFloorSteps) continue;
+        visited[idx] = 1;
+        const nextPath = cur.path.slice();
+        nextPath.push(stepKey);
+        queue.push({
+          x: nx,
+          y: ny,
+          r: cur.r,
+          floorSteps: nextFloorSteps,
+          lowestY: nextLowest,
+          lastRot: false,
+          lastTest5_90: false,
+          path: nextPath
+        });
+      }
+
+      for (let i = 0; i < rots.length; i++) {
+        const dr = rots[i][0];
+        const stepKey = rots[i][1];
+        const is90 = rots[i][2];
+        const nr = (cur.r + dr) & 3;
+        const nCells = cellsRot[nr];
+        const kicks = getPieceKicks(type, cur.r, nr);
+        let rx = 0;
+        let ry = 0;
+        let kickIdx = -1;
+        for (let k = 0; k < kicks.length; k++) {
+          const tx = cur.x + kicks[k][0];
+          const ty = cur.y + kicks[k][1];
+          if (fits(board, nCells, tx, ty)) {
+            rx = tx;
+            ry = ty;
+            kickIdx = k;
+            break;
+          }
+        }
+        if (kickIdx < 0) continue;
+        const ny = dropBy(board, nCells, rx, ry, fallStep);
+        const idx = stateIdx(rx, ny, nr);
+        if (idx < 0 || visited[idx]) continue;
+        const nextLowest = Math.max(cur.lowestY, ny);
+        const onFloorNext = !fits(board, nCells, rx, ny + 1);
+        const nextFloorSteps =
+          ny > cur.lowestY
+            ? 0
+            : onFloorNow || onFloorNext
+            ? cur.floorSteps + 1
+            : cur.floorSteps;
+        if (onFloorNext && nextFloorSteps > maxFloorSteps) continue;
+        visited[idx] = 1;
+        const nextPath = cur.path.slice();
+        nextPath.push(stepKey);
+        queue.push({
+          x: rx,
+          y: ny,
+          r: nr,
+          floorSteps: nextFloorSteps,
+          lowestY: nextLowest,
+          lastRot: ny === ry,
+          lastTest5_90: is90 && kickIdx === 4,
+          path: nextPath
+        });
+      }
+    }
+
+    return Array.from(byCells.values());
+  }
+
+  function best1PlyScore(game, board, type, strategy, stateCtx = null, highGFall = null) {
     const strat = getStrategy(strategy);
     const canLookTSpin =
       !!strat.allowTSpin &&
@@ -476,13 +748,36 @@
       stateCtx && typeof stateCtx.piecesPlaced === "number" && stateCtx.piecesPlaced >= 0
         ? stateCtx.piecesPlaced + 1
         : -1;
-    const all = placements(game, board, type, 0, strategy, false, {
+    const ctx = {
       combo: stateCtx && typeof stateCtx.combo === "number" ? stateCtx.combo : 0,
       b2b: stateCtx && typeof stateCtx.b2b === "number" ? stateCtx.b2b : 0,
       allowTSpin: canLookTSpin,
       piecesPlaced: nextPiecesPlaced,
       holdUpper: stateCtx && stateCtx.holdUpper ? stateCtx.holdUpper : ""
-    });
+    };
+    let all;
+    if (highGFall) {
+      const def =
+        game.fm && typeof game.fm.GetPieceDefinition === "function"
+          ? game.fm.GetPieceDefinition(type, 0, true)
+          : null;
+      const cells0 = def && def.data ? def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]) : null;
+      const baseSpawnY = Math.max(0, board.length - 22);
+      const spawnY =
+        cells0 && fits(board, cells0, 4, baseSpawnY)
+          ? baseSpawnY
+          : Math.max(0, baseSpawnY - 1);
+      all = findReachablePlacements(game, board, type, strategy, ctx, {
+        curX: 4,
+        curY: spawnY,
+        curR: 0,
+        fallPerStep: highGFall.fallPerStep,
+        allow180: highGFall.allow180,
+        maxFloorSteps: 10
+      });
+    } else {
+      all = placements(game, board, type, 0, strategy, false, ctx);
+    }
     if (!all.length) return -999;
     let best = -Infinity;
     for (let i = 0; i < all.length; i++) {
@@ -506,9 +801,18 @@
     visibleH,
     stateCtx = null
   ) {
-    const all = placements(game, board, type, preferredR, strategy, allowTucks, stateCtx);
+    const gravityCtx = stateCtx && stateCtx.gravityCtx ? stateCtx.gravityCtx : null;
+    const all = gravityCtx
+      ? findReachablePlacements(game, board, type, strategy, stateCtx, gravityCtx)
+      : placements(game, board, type, preferredR, strategy, allowTucks, stateCtx);
     if (!all.length) return null;
     all.sort((a, b) => b.score1 - a.score1);
+
+    const highGFall =
+      gravityCtx &&
+      (gravityCtx.fallPerStep >= 4 || (gravityCtx.fallPerStep >= 2 && stackHeight >= 8))
+        ? { fallPerStep: gravityCtx.fallPerStep, allow180: gravityCtx.allow180 }
+        : null;
 
     if (useLookahead && nextType) {
       const baseCombo = stateCtx && typeof stateCtx.combo === "number" ? stateCtx.combo : 0;
@@ -554,23 +858,37 @@
         const nextCombo = cleared > 0 ? baseCombo + 1 : 0;
         const nextB2b =
           cleared > 0 ? (cleared === 4 || c1.tspinLv > 0 ? baseB2b + 1 : 0) : baseB2b;
-        const nextBest = best1PlyScore(game, c1.nextBoard, nextType, strategy, {
-          combo: nextCombo,
-          b2b: nextB2b,
-          allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
-          piecesPlaced: basePieces,
-          holdUpper: baseHold
-        });
+        const nextBest = best1PlyScore(
+          game,
+          c1.nextBoard,
+          nextType,
+          strategy,
+          {
+            combo: nextCombo,
+            b2b: nextB2b,
+            allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
+            piecesPlaced: basePieces,
+            holdUpper: baseHold
+          },
+          highGFall
+        );
         let best2Ply = nextBest;
         if (altNextType && i < altBeamCap) {
           const alt2Best =
-            best1PlyScore(game, c1.nextBoard, altNextType, strategy, {
-              combo: nextCombo,
-              b2b: nextB2b,
-              allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
-              piecesPlaced: basePieces,
-              holdUpper: altHoldUpper
-            }) - altPenalty;
+            best1PlyScore(
+              game,
+              c1.nextBoard,
+              altNextType,
+              strategy,
+              {
+                combo: nextCombo,
+                b2b: nextB2b,
+                allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
+                piecesPlaced: basePieces,
+                holdUpper: altHoldUpper
+              },
+              highGFall
+            ) - altPenalty;
           if (alt2Best > best2Ply) {
             best2Ply = alt2Best;
             c1.holdLookahead = true;
@@ -640,9 +958,11 @@
     boardMetrics,
     rotSteps,
     getSrsKicks,
+    getPieceKicks,
     findTCenter,
     checkTSpin,
     placements,
+    findReachablePlacements,
     best1PlyScore,
     choosePlacement
   };

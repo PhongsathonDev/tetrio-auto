@@ -1,4 +1,6 @@
-use crate::rules::{JLSTZ_CW_KICKS, Piece};
+use std::collections::VecDeque;
+
+use crate::rules::{JLSTZ_CW_KICKS, Piece, get_kick_table};
 
 use super::eval::{BitBoard, EvalCtx, eval_board_inner};
 use super::strategies::StrategyKind;
@@ -200,6 +202,25 @@ pub struct TSpinSpec {
     pub tspin: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlanStep {
+    MoveLeft,
+    MoveRight,
+    RotateCW,
+    RotateCCW,
+    Rotate180,
+}
+
+#[derive(Clone, Copy)]
+pub struct GravitySearchCtx {
+    pub cur_x: i32,
+    pub cur_y: i32,
+    pub cur_r: usize,
+    pub fall_per_step: i32,
+    pub allow_180: bool,
+    pub max_floor_steps: i32,
+}
+
 #[derive(Clone)]
 pub struct PlacementCandidate {
     pub r: usize,
@@ -214,6 +235,7 @@ pub struct PlacementCandidate {
     pub score1: f64,
     pub score: f64,
     pub next_board: BitBoard,
+    pub path: Option<Vec<PlanStep>>,
 }
 
 #[inline]
@@ -318,6 +340,7 @@ fn find_placements_inner(
                 score1: res.score,
                 score: res.score,
                 next_board: res.next_board,
+                path: None,
             });
         }
     };
@@ -471,6 +494,277 @@ fn find_placements_inner(
     list
 }
 
+fn drop_by(board: &BitBoard, cells: &[(i32, i32); 4], x: i32, start_y: i32, max_drop: i32) -> i32 {
+    let mut y = start_y;
+    let mut dropped = 0;
+    while dropped < max_drop && board.fits(cells, x, y + 1) {
+        y += 1;
+        dropped += 1;
+    }
+    y
+}
+
+fn find_reachable_placements(
+    board: &BitBoard,
+    piece: Piece,
+    cfg: &SearchCfg<'_>,
+    gctx: GravitySearchCtx,
+) -> Vec<PlacementCandidate> {
+    let (h, prev_m, piece_upper, is_t) = (
+        board.h as i32,
+        board.metrics(),
+        piece.upper(),
+        piece == Piece::T,
+    );
+    let mut list: Vec<PlacementCandidate> = Vec::with_capacity(64);
+    let mut keys: Vec<u64> = Vec::with_capacity(64);
+
+    let cells_rot: [[(i32, i32); 4]; 4] = [
+        piece.cells(0),
+        piece.cells(1),
+        piece.cells(2),
+        piece.cells(3),
+    ];
+    let t_centers: [Option<TCenter>; 4] = if is_t {
+        [
+            find_t_center(&cells_rot[0]),
+            find_t_center(&cells_rot[1]),
+            find_t_center(&cells_rot[2]),
+            find_t_center(&cells_rot[3]),
+        ]
+    } else {
+        [None, None, None, None]
+    };
+
+    let start_cells = &cells_rot[gctx.cur_r % 4];
+    if !board.fits(start_cells, gctx.cur_x, gctx.cur_y) {
+        return list;
+    }
+
+    let fall_step = gctx.fall_per_step.max(0);
+    let start_y = if fall_step >= h {
+        drop_by(board, start_cells, gctx.cur_x, gctx.cur_y, h)
+    } else {
+        gctx.cur_y
+    };
+
+    // State space: x in -2..11 (14 cols), y in 0..h (40 rows), r in 0..4 => 2240 states.
+    const X_OFF: i32 = 2;
+    const X_SPAN: usize = 14;
+    const R_SPAN: usize = 4;
+    let total_states = X_SPAN * (h as usize) * R_SPAN;
+    let state_idx = |x: i32, y: i32, r: usize| -> Option<usize> {
+        let xi = x + X_OFF;
+        if xi < 0 || xi >= X_SPAN as i32 || y < 0 || y >= h {
+            return None;
+        }
+        Some(((y as usize) * X_SPAN + (xi as usize)) * R_SPAN + (r % 4))
+    };
+
+    #[derive(Clone)]
+    struct Node {
+        x: i32,
+        y: i32,
+        r: usize,
+        floor_steps: i32,
+        lowest_y: i32,
+        last_rot: bool,
+        last_test5_90: bool,
+        path: Vec<PlanStep>,
+    }
+
+    let mut visited = vec![false; total_states];
+    let mut queue: VecDeque<Node> = VecDeque::with_capacity(256);
+
+    if let Some(idx) = state_idx(gctx.cur_x, start_y, gctx.cur_r % 4) {
+        visited[idx] = true;
+        queue.push_back(Node {
+            x: gctx.cur_x,
+            y: start_y,
+            r: gctx.cur_r % 4,
+            floor_steps: 0,
+            lowest_y: start_y,
+            last_rot: false,
+            last_test5_90: false,
+            path: Vec::new(),
+        });
+    }
+
+    let mut rec = |r: usize, x: i32, y: i32, tspin_lv: i32, path: &[PlanStep]| {
+        let cells = &cells_rot[r];
+        let key = pack_cells_key(x, y, cells, tspin_lv);
+        let steps = path.len() as i32;
+        if let Some(pos) = keys.iter().position(|&k| k == key) {
+            if steps < list[pos].steps {
+                let c = &mut list[pos];
+                c.r = r;
+                c.x = x;
+                c.y = y;
+                c.steps = steps;
+                c.tspin_lv = tspin_lv;
+                c.path = Some(path.to_vec());
+            }
+        } else {
+            let ctx = EvalCtx {
+                strat: cfg.strat,
+                tspin: tspin_lv,
+                combo: cfg.combo,
+                b2b: cfg.b2b,
+                piece_upper,
+                pieces_placed: cfg.pieces_placed,
+                hold_upper: cfg.hold_upper,
+                prev_holes: prev_m.1,
+                prev_stack_h: prev_m.0,
+            };
+            let res = eval_board_inner(board, cells, x, y, &ctx);
+            keys.push(key);
+            list.push(PlacementCandidate {
+                r,
+                x,
+                y,
+                steps,
+                tuck: None,
+                tspin: None,
+                tspin_lv,
+                holes: res.holes,
+                lines_cleared: res.lines_cleared,
+                score1: res.score,
+                score: res.score,
+                next_board: res.next_board,
+                path: Some(path.to_vec()),
+            });
+        }
+    };
+
+    while let Some(cur) = queue.pop_front() {
+        let cur_cells = &cells_rot[cur.r];
+        let ly = drop_by(board, cur_cells, cur.x, cur.y, h);
+        let tspin_lv = if is_t && cur.last_rot && ly == cur.y {
+            t_centers[cur.r].map_or(0, |tc| {
+                check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
+            })
+        } else {
+            0
+        };
+        rec(cur.r, cur.x, ly, tspin_lv, &cur.path);
+
+        if cur.path.len() >= 18 {
+            continue;
+        }
+        let on_floor_now = !board.fits(cur_cells, cur.x, cur.y + 1);
+        if on_floor_now && cur.floor_steps >= gctx.max_floor_steps {
+            continue;
+        }
+
+        // Horizontal moves
+        for (dx, step) in [(-1, PlanStep::MoveLeft), (1, PlanStep::MoveRight)] {
+            let nx = cur.x + dx;
+            if !board.fits(cur_cells, nx, cur.y) {
+                continue;
+            }
+            let ny = drop_by(board, cur_cells, nx, cur.y, fall_step);
+            let Some(idx) = state_idx(nx, ny, cur.r) else {
+                continue;
+            };
+            if visited[idx] {
+                continue;
+            }
+            let next_lowest = cur.lowest_y.max(ny);
+            let on_floor_next = !board.fits(cur_cells, nx, ny + 1);
+            let next_floor_steps = if ny > cur.lowest_y {
+                0
+            } else if on_floor_now || on_floor_next {
+                cur.floor_steps + 1
+            } else {
+                cur.floor_steps
+            };
+            if on_floor_next && next_floor_steps > gctx.max_floor_steps {
+                continue;
+            }
+            visited[idx] = true;
+            let mut next_path = cur.path.clone();
+            next_path.push(step);
+            queue.push_back(Node {
+                x: nx,
+                y: ny,
+                r: cur.r,
+                floor_steps: next_floor_steps,
+                lowest_y: next_lowest,
+                last_rot: false,
+                last_test5_90: false,
+                path: next_path,
+            });
+        }
+
+        // Rotations (CW, CCW, optional 180)
+        let rots: &[(usize, PlanStep, bool)] = if piece == Piece::O {
+            &[]
+        } else if gctx.allow_180 {
+            &[
+                (1, PlanStep::RotateCW, true),
+                (3, PlanStep::RotateCCW, true),
+                (2, PlanStep::Rotate180, false),
+            ]
+        } else {
+            &[
+                (1, PlanStep::RotateCW, true),
+                (3, PlanStep::RotateCCW, true),
+            ]
+        };
+
+        for &(dr, step, is_90) in rots {
+            let nr = (cur.r + dr) % 4;
+            let n_cells = &cells_rot[nr];
+            let kicks = get_kick_table(piece, cur.r, nr);
+            let mut kicked: Option<(i32, i32, usize)> = None;
+            for (k, &(kx, ky)) in kicks.iter().enumerate() {
+                let (tx, ty) = (cur.x + kx, cur.y + ky);
+                if board.fits(n_cells, tx, ty) {
+                    kicked = Some((tx, ty, k));
+                    break;
+                }
+            }
+            let Some((rx, ry, kick_idx)) = kicked else {
+                continue;
+            };
+            let ny = drop_by(board, n_cells, rx, ry, fall_step);
+            let Some(idx) = state_idx(rx, ny, nr) else {
+                continue;
+            };
+            if visited[idx] {
+                continue;
+            }
+            let next_lowest = cur.lowest_y.max(ny);
+            let on_floor_next = !board.fits(n_cells, rx, ny + 1);
+            let next_floor_steps = if ny > cur.lowest_y {
+                0
+            } else if on_floor_now || on_floor_next {
+                cur.floor_steps + 1
+            } else {
+                cur.floor_steps
+            };
+            if on_floor_next && next_floor_steps > gctx.max_floor_steps {
+                continue;
+            }
+            visited[idx] = true;
+            let mut next_path = cur.path.clone();
+            next_path.push(step);
+            queue.push_back(Node {
+                x: rx,
+                y: ny,
+                r: nr,
+                floor_steps: next_floor_steps,
+                lowest_y: next_lowest,
+                last_rot: ny == ry,
+                last_test5_90: is_90 && kick_idx == 4,
+                path: next_path,
+            });
+        }
+    }
+
+    list
+}
+
 #[allow(clippy::too_many_arguments)]
 fn best_1ply_score(
     board: &BitBoard,
@@ -481,6 +775,7 @@ fn best_1ply_score(
     b2b: i32,
     pp: i32,
     hold: &str,
+    high_g_fall: Option<(i32, bool)>,
 ) -> f64 {
     let cfg = SearchCfg {
         preferred_r: 0,
@@ -492,7 +787,29 @@ fn best_1ply_score(
         pieces_placed: if pp >= 0 { pp + 1 } else { -1 },
         hold_upper: hold,
     };
-    find_placements_inner(board, piece, &cfg)
+    let cands = if let Some((fall_per_step, allow_180)) = high_g_fall {
+        let spawn_y = if board.fits(&piece.cells(0), 4, 18) {
+            18
+        } else {
+            17
+        };
+        find_reachable_placements(
+            board,
+            piece,
+            &cfg,
+            GravitySearchCtx {
+                cur_x: 4,
+                cur_y: spawn_y,
+                cur_r: 0,
+                fall_per_step,
+                allow_180,
+                max_floor_steps: 10,
+            },
+        )
+    } else {
+        find_placements_inner(board, piece, &cfg)
+    };
+    cands
         .into_iter()
         .map(|c| c.score1)
         .reduce(f64::max)
@@ -519,6 +836,7 @@ pub fn choose_placement(
     b2b: i32,
     pieces_placed: i32,
     is_hold_eval: bool,
+    gravity_ctx: Option<GravitySearchCtx>,
     rng: &mut crate::rules::Rng,
 ) -> Option<PlacementCandidate> {
     let base_hold = hold_type.map_or("", Piece::upper);
@@ -532,10 +850,22 @@ pub fn choose_placement(
         pieces_placed,
         hold_upper: base_hold,
     };
-    let mut all = find_placements_inner(board, piece, &cfg);
+    let mut all = if let Some(gctx) = gravity_ctx {
+        find_reachable_placements(board, piece, &cfg, gctx)
+    } else {
+        find_placements_inner(board, piece, &cfg)
+    };
     if all.is_empty() {
         return None;
     }
+
+    let high_g_fall = gravity_ctx.and_then(|g| {
+        if g.fall_per_step >= 4 || (g.fall_per_step >= 2 && stack_height >= 8) {
+            Some((g.fall_per_step, g.allow_180))
+        } else {
+            None
+        }
+    });
 
     all.sort_by(|a, b| {
         b.score1
@@ -598,6 +928,7 @@ pub fn choose_placement(
                 next_b2b,
                 pieces_placed,
                 base_hold,
+                high_g_fall,
             );
             if let Some(ap) = alt_next
                 && i < alt_cap
@@ -611,6 +942,7 @@ pub fn choose_placement(
                     next_b2b,
                     pieces_placed,
                     alt_hold,
+                    high_g_fall,
                 ) - alt_pen;
                 if ab > best_2ply {
                     best_2ply = ab;
