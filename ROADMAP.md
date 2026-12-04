@@ -60,6 +60,18 @@
 
 ---
 
+## รายการที่ทำแล้ว (`Completed`)
+
+- **แก้ไขกฎและฟิสิกส์ใน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) ให้ตรงตาม [TETRIO_RULES.md](file:///h:/My%20Drive/tetrio-auto/TETRIO_RULES.md)**:
+  - จุดเกิดชิ้น `17.98` (`ceil = 18`) + fallback ขึ้น 1 แถวเมื่อถูกขวาง
+  - ตารางหมุนเตะ `SRS+` ของชิ้น `I` แบบสมมาตร และแก้พิกัด `KICKS_180` (`1->3`, `3->1`, `2->0`)
+  - รีเซ็ต `lockResets = 0` เมื่อชิ้นลงแถวล่างใหม่, ล้างสถานะหมุนเมื่อชิ้นตกข้ามแถว, จำกัด Test-5 TST เฉพาะการหมุน 90°
+  - รองรับ Season 2+: **All-Mini+**, **Perfect Clear (+5)**, **B2B Surge** (ชาร์จที่ `B2B >= 4` และปล่อย 3 ระลอก), **Combo** (Single logarithmic vs ท่าใหญ่ multiplier), **Garbage Queue** (1:1 cancel, 8-line cap, messiness, Lock Out, Clutch Clear)
+- **โหมดจำลองสู้กัน 2 บอร์ด (`VS Duel`)** (`--duel <A:B | matrix>`): รายงาน Win Rate, APM, PPS, Max B2B, Surges, KPP, Avg Game Time
+- **ระบบเก็บข้อมูลและเทียบผล**: ตัวนับ `kpp`, `finesseFaults`, `finessePct`, `execFaults`, `--telemetry` รายชิ้น, `--save` (JSON/CSV), `--baseline-check` (เทียบ [STRATEGY_SCORES.md](file:///h:/My%20Drive/tetrio-auto/STRATEGY_SCORES.md)), `--compare`, และชุดทดสอบกฎ `--test-rules` (10/10 ผ่าน)
+
+---
+
 ## บันทึกอ้างอิงปัจจุบัน (`v1.5.0`)
 - คะแนนกลยุทธ์ทั้ง 5 ตัวล่าสุด: [STRATEGY_SCORES.md](file:///h:/My%20Drive/tetrio-auto/STRATEGY_SCORES.md)
 - เครื่องจำลอง 60 FPS: [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
