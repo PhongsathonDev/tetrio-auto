@@ -1,0 +1,33 @@
+{
+  "unit": "sim_planner/",
+  "files": 2,
+  "fingerprint": "12fa592627a0f3ff",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 731,
+  "cases_hash": "b967ea29b1f3844d",
+  "coverage": {
+    "lines": 431,
+    "reached": 337,
+    "files": [
+      {
+        "file": "sim_planner/planner.js",
+        "lines": 203,
+        "reached": 191,
+        "missed": "15-24, 32-33"
+      },
+      {
+        "file": "sim_units/rules.js",
+        "lines": 228,
+        "reached": 146,
+        "missed": "108-109, 130-141, 147-149, 156-166, 178-188, 190-192, 194-198, 200-203, 205-218, 220-227, 229-237"
+      }
+    ]
+  },
+  "generated": 731,
+  "dropped": 0,
+  "inapplicable": 0
+}

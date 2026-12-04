@@ -2148,6 +2148,12 @@
     stop: stopBot,
     get settings() {
       return settings;
+    },
+    _internal: {
+      evalBoard,
+      placements,
+      choosePlacement,
+      boardMetrics
     }
   };
 
