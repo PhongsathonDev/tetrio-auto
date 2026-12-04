@@ -1319,8 +1319,11 @@ function loadStrategyScoresBaseline() {
     baseline[currentStrategy][scenario] = {
       avgTimeSec: grabNum(/เวลาเฉลี่ย\s*`([\d.]+)s`/),
       avgPps: grabNum(/`([\d.]+)\s*pps`/),
+      avgApm: grabNum(/`APM\s*=\s*([\d.]+)`/),
+      avgKpp: grabNum(/`KPP\s*=\s*([\d.]+)`/),
+      avgFinessePct: grabNum(/`Finesse\s*=\s*([\d.]+)%`/),
       avgLines: grabNum(/เส้นเฉลี่ย\s*`([\d.]+)`/),
-      avgAttack: grabNum(/Avg Attack\s*=\s*([\d.]+)/),
+      avgAttack: grabNum(/`Avg Attack\s*=\s*([\d.]+)`/),
       totalTST: grabNum(/`TST\s*=\s*(\d+)`/),
       totalTSD: grabNum(/`TSD\s*=\s*(\d+)`/),
       totalTSS: grabNum(/`TSS\s*=\s*(\d+)`/),
@@ -1344,7 +1347,10 @@ function printBaselineComparison(summary, ref, label) {
     diffs.push(`${key}=${summary[key]} (${sign}${d} vs ${ref[refKey]})`);
   };
   check("avgPps");
+  check("avgApm");
   check("avgAttack");
+  check("avgKpp");
+  check("avgFinessePct");
   check("avgTimeSec");
   check("avgLines");
   check("topouts");
@@ -1911,7 +1917,7 @@ function runSuite(opts) {
         printBaselineComparison(
           summary,
           mdBaseline[strategy][opts.scenario],
-          "STRATEGY_SCORES.md v1.5.0"
+          "STRATEGY_SCORES.md"
         );
       }
       if (compareJson && Array.isArray(compareJson.suites)) {
