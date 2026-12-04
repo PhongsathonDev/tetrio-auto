@@ -67,3 +67,6 @@ node sim.js --strategy tst --sdf 41 --seeds 5
 - `bot.js` — ค้นหาตำแหน่งวาง (1-ply / 2-ply), Human Style, ระบบส่ง input และ UI panel
 - `sim.js` — ตัวจำลอง TETR.IO แบบ 60 FPS สำหรับทดสอบ offline ก่อนรันจริง
 - `AGENTS.md` — กติกาและข้อกำหนดสำหรับ AI ที่เข้ามาพัฒนา/ทดสอบโปรเจกต์ (ความเร็วปลอดภัยและการอัปเดตเวอร์ชัน)
+- `TETRIO_RULES.md` — คู่มือกฎกติกา TETR.IO (Season 2 Attack/B2B/Surge/Combo/All-Spins, SRS+, Garbage และพิกัด engine) สำหรับให้ AI อ้างอิง
+- `STRATEGY_SCORES.md` — สรุปคะแนนและผลทดสอบเปรียบเทียบกลยุทธ์ทั้ง 5 ตัว
+- `ROADMAP.md` — แผนพัฒนาต่อยอดและความสามารถถัดไป

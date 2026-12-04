@@ -1,6 +1,6 @@
 # Project Instructions for AI Agents (`tetrio-auto`)
 
-Read and follow these rules on every task in this repository.
+Read and follow these rules on every task in this repository. Before modifying placement heuristics, rotation kicks, B2B/Surge/Combo/Garbage scoring, or `sim.js`, read [`TETRIO_RULES.md`](TETRIO_RULES.md) so you follow verified TETR.IO rules and engine quirks instead of guessing.
 
 ## 1. Safe Live Testing Speed (Anti-Disconnect / Anti-Cheat Rule)
 
