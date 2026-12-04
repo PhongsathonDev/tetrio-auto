@@ -1,0 +1,187 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "sim_units/",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "sim-rules",
+  "exports": [
+    {
+      "name": "getPieceDef",
+      "file": "sim_units/rules.js",
+      "line": 104,
+      "params": [
+        {
+          "name": "pieceType",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "r",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{ dx: number, dy: number, data: number[][] }",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "getPieceCells",
+      "file": "sim_units/rules.js",
+      "line": 119,
+      "params": [
+        {
+          "name": "pieceType",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "r",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number[][]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "getKickTable",
+      "file": "sim_units/rules.js",
+      "line": 130,
+      "params": [
+        {
+          "name": "pieceType",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "fromR",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "toR",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number[][]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "nextRngState",
+      "file": "sim_units/rules.js",
+      "line": 147,
+      "params": [
+        {
+          "name": "state",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "splitSurgeWaves",
+      "file": "sim_units/rules.js",
+      "line": 156,
+      "params": [
+        {
+          "name": "totalLines",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "waves",
+          "ts_type": "number",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "calcClearAttack",
+      "file": "sim_units/rules.js",
+      "line": 178,
+      "params": [
+        {
+          "name": "cleared",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "tspinLv",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "allSpinMini",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "perfectClear",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "b2b",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "surgeCharge",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "combo",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{ attackThisClear: number, releasedSurge: number, newB2b: number, newSurgeCharge: number, newCombo: number, isB2bClear: boolean }",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "allocator": "rusty_alloc"
+}

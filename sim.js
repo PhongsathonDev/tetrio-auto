@@ -24,6 +24,14 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const assert = require("assert");
+const {
+  getPieceDef,
+  getPieceCells,
+  getKickTable,
+  nextRngState,
+  splitSurgeWaves,
+  calcClearAttack
+} = require("./sim_units/rules");
 
 const ROOT = __dirname;
 const STRATEGIES_SRC = fs.readFileSync(path.join(ROOT, "strategies.js"), "utf8");
@@ -38,134 +46,12 @@ function readManifestVersion() {
   }
 }
 
-// Piece definitions matching TETR.IO's game.fm.GetPieceDefinition(type, r, true)
-const PIECE_DEFS = {
-  t: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[1, 0], [0, 1], [1, 1], [2, 1]],
-      [[2, 1], [1, 0], [1, 1], [1, 2]],
-      [[1, 2], [2, 1], [1, 1], [0, 1]],
-      [[0, 1], [1, 2], [1, 1], [1, 0]]
-    ]
-  },
-  i: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[0, 1], [1, 1], [2, 1], [3, 1]],
-      [[2, 0], [2, 1], [2, 2], [2, 3]],
-      [[0, 2], [1, 2], [2, 2], [3, 2]],
-      [[1, 0], [1, 1], [1, 2], [1, 3]]
-    ]
-  },
-  o: {
-    dx: 0,
-    dy: 0,
-    rots: [[[0, 0], [1, 0], [0, 1], [1, 1]]]
-  },
-  l: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[2, 0], [0, 1], [1, 1], [2, 1]],
-      [[1, 0], [1, 1], [1, 2], [2, 2]],
-      [[0, 1], [1, 1], [2, 1], [0, 2]],
-      [[0, 0], [1, 0], [1, 1], [1, 2]]
-    ]
-  },
-  j: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[0, 0], [0, 1], [1, 1], [2, 1]],
-      [[1, 0], [2, 0], [1, 1], [1, 2]],
-      [[0, 1], [1, 1], [2, 1], [2, 2]],
-      [[1, 0], [1, 1], [1, 2], [0, 2]]
-    ]
-  },
-  s: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[1, 0], [2, 0], [0, 1], [1, 1]],
-      [[1, 0], [1, 1], [2, 1], [2, 2]],
-      [[1, 1], [2, 1], [0, 2], [1, 2]],
-      [[0, 0], [0, 1], [1, 1], [1, 2]]
-    ]
-  },
-  z: {
-    dx: 1,
-    dy: 1,
-    rots: [
-      [[0, 0], [1, 0], [1, 1], [2, 1]],
-      [[2, 0], [1, 1], [2, 1], [1, 2]],
-      [[0, 1], [1, 1], [1, 2], [2, 2]],
-      [[1, 0], [0, 1], [1, 1], [0, 2]]
-    ]
-  }
-};
-
-// SRS JLSTZ/T kicks in screen coordinates (y increases downward)
-const JLSTZ_CW_KICKS = [
-  [[0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]],
-  [[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]],
-  [[0, 0], [1, 0], [1, -1], [0, 2], [1, 2]],
-  [[0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]]
-];
-
-// TETR.IO SRS+ I-piece kicks in screen coordinates (y increases downward)
-// Symmetric left-right across 0<->1/3 and 2<->1/3 per TETRIO_RULES.md.
-const I_SRS_PLUS_KICKS = {
-  "0->1": [[0, 0], [1, 0], [-2, 0], [-2, 1], [1, -2]],
-  "1->0": [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
-  "1->2": [[0, 0], [-1, 0], [2, 0], [-1, -2], [2, 1]],
-  "2->1": [[0, 0], [1, 0], [-2, 0], [1, 2], [-2, -1]],
-  "2->3": [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
-  "3->2": [[0, 0], [1, 0], [-2, 0], [1, -2], [-2, 1]],
-  "3->0": [[0, 0], [1, 0], [-2, 0], [1, 2], [-2, -1]],
-  "0->3": [[0, 0], [-1, 0], [2, 0], [2, 1], [-1, -2]]
-};
-
-// TETR.IO SRS+ 180-degree kick table in screen coordinates (y increases downward).
-// Note: Wiki (+y up) (0,+1),(+1,+2) maps to (0,-1),(+1,-2) in screen coordinates.
-const KICKS_180 = [
-  [[0, 0], [0, -1], [1, -1], [-1, -1], [1, 0], [-1, 0]], // 0 -> 2 (NS)
-  [[0, 0], [1, 0], [1, -2], [1, -1], [0, -2], [0, -1]], // 1 -> 3 (EW)
-  [[0, 0], [0, 1], [-1, -1], [1, -1], [-1, 0], [1, 0]], // 2 -> 0 (SN)
-  [[0, 0], [-1, 0], [-1, -2], [-1, -1], [0, -2], [0, -1]] // 3 -> 1 (WE)
-];
-
-function getKickTable(type, fromR, toR) {
-  const t = String(type).toLowerCase();
-  if (t === "o") return [[0, 0]];
-  const d = (toR - fromR + 4) % 4;
-  if (d === 2) return KICKS_180[fromR];
-  if (t === "i") return I_SRS_PLUS_KICKS[`${fromR}->${toR}`] || [[0, 0]];
-  if (d === 1) return JLSTZ_CW_KICKS[fromR];
-  if (d === 3) return JLSTZ_CW_KICKS[toR].map(([dx, dy]) => [-dx, -dy]);
-  return [[0, 0]];
-}
-
 function makeRng(seed) {
   let s = (seed >>> 0) || 1;
   return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
+    s = nextRngState(s);
     return s / 4294967296;
   };
-}
-
-function splitSurgeWaves(totalLines, waves = 3) {
-  if (totalLines <= 0) return [];
-  const count = Math.min(waves, totalLines);
-  const base = Math.floor(totalLines / count);
-  let rem = totalLines % count;
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    out.push(base + (rem-- > 0 ? 1 : 0));
-  }
-  return out;
 }
 
 class TetrioSimEngine {
@@ -292,14 +178,11 @@ class TetrioSimEngine {
   }
 
   GetPieceDefinition(type, r) {
-    const d = PIECE_DEFS[String(type).toLowerCase()];
-    const idx = d.rots.length === 1 ? 0 : ((r % 4) + 4) % 4;
-    return { dx: d.dx, dy: d.dy, data: d.rots[idx] };
+    return getPieceDef(type, r);
   }
 
   cellsOf(type, r) {
-    const def = this.GetPieceDefinition(type, r);
-    return def.data.map(([cx, cy]) => [cx - def.dx, cy - def.dy]);
+    return getPieceCells(type, r);
   }
 
   fits(type, r, x, y) {
@@ -678,47 +561,26 @@ class TetrioSimEngine {
     let releasedSurge = 0;
 
     if (cleared > 0) {
-      this.combo++;
+      const atkRes = calcClearAttack(
+        cleared,
+        tspinLv,
+        allSpinMini,
+        perfectClear,
+        this.b2b,
+        this.surgeCharge,
+        this.combo
+      );
+      this.combo = atkRes.newCombo;
       if (this.combo > this.maxCombo) this.maxCombo = this.combo;
-
-      const isB2bClear =
-        cleared === 4 || tspinLv > 0 || (allSpinMini && cleared > 0) || perfectClear;
-
-      let baseAtk = 0;
-      if (tspinLv === 2) baseAtk = cleared * 2;
-      else if (tspinLv === 1) baseAtk = Math.max(0, cleared - 1);
-      else if (allSpinMini) baseAtk = Math.max(0, cleared - 1);
-      else baseAtk = cleared === 4 ? 4 : cleared === 3 ? 2 : cleared === 2 ? 1 : 0;
-
-      let b2bBonus = 0;
-      if (isB2bClear) {
-        this.b2b++;
-        if (this.b2b > this.maxB2b) this.maxB2b = this.b2b;
-        b2bBonus = this.b2b > 1 ? 1 : 0;
-        const b2bTier = this.b2b - 1; // 1st clear=0, 2nd=1 (B2B x1), 5th=4 (B2B x4)
-        if (b2bTier >= 4) {
-          // TETR.IO Season 2: surgesCharged = b2bTier - 3, surgeLines = 3 + surgesCharged = b2bTier
-          this.surgeCharge = Math.max(this.surgeCharge, b2bTier);
-        }
-      } else {
-        if (this.surgeCharge > 0) {
-          releasedSurge = this.surgeCharge;
-          this.stats.surgesFired++;
-          this.stats.surgeLines += releasedSurge;
-          this.surgeCharge = 0;
-        }
-        this.b2b = 0;
+      this.b2b = atkRes.newB2b;
+      if (this.b2b > this.maxB2b) this.maxB2b = this.b2b;
+      this.surgeCharge = atkRes.newSurgeCharge;
+      attackThisClear = atkRes.attackThisClear;
+      releasedSurge = atkRes.releasedSurge;
+      if (releasedSurge > 0) {
+        this.stats.surgesFired++;
+        this.stats.surgeLines += releasedSurge;
       }
-
-      const comboLevel = Math.max(0, this.combo - 1);
-      if (baseAtk === 0) {
-        // Non-spin Single uses TETR.IO logarithmic combo scaling
-        attackThisClear =
-          comboLevel > 0 ? Math.floor(Math.log1p(comboLevel * 1.25)) : 0;
-      } else {
-        attackThisClear = Math.floor((baseAtk + b2bBonus) * (1 + 0.25 * comboLevel));
-      }
-      if (perfectClear) attackThisClear += 5;
 
       const grossAttack = attackThisClear + releasedSurge;
       this.attack += grossAttack;
