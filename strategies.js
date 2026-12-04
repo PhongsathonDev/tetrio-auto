@@ -1,0 +1,478 @@
+/*
+ * TETR.IO Auto - placement strategies
+ *
+ * Loaded before bot.js in the page's MAIN world.
+ * Add new strategies to window.__TA_STRATEGIES and the UI dropdown
+ * will pick them up automatically.
+ *
+ * Strategy fields:
+ *   label             - Display name shown in the panel Strategy select
+ *   allowTSpin        - Optional boolean to enable T-Spin searches even if Tucks is off
+ *   isWellCol(c, w)   - Optional predicate to exclude column(s) from base well penalty
+ *   weightScale       - Optional multipliers for base Dellacherie weights:
+ *                       { landing, eroded, rowTrans, colTrans, holes, wells }
+ *   scoreAdjust(ctx)  - Optional function returning an additive score delta.
+ *                       ctx provides: { board, w, h, linesCleared, eroded,
+ *                       landingHeight, rowTrans, colTrans, holes, coveredBlocks,
+ *                       wells, colHeights, maxHeight, bumpiness, cells, x, y,
+ *                       placedInCol, tspin, combo, b2b }
+ *   holdMarginAdjust(ctx) - Optional additive adjustment to hold score margin.
+ *                       ctx provides: { pieceUpper, holdUpper, altUpper,
+ *                       strategy, strictNet, isHuman, stackHeight, visibleH,
+ *                       combo, b2b }
+ */
+(() => {
+  "use strict";
+  if (window.__TA_STRATEGIES) return;
+
+  function scoreTSDTargets(board, w, h, holes, includeBase = true, maxBaseHoles = 0) {
+    let adj = 0;
+    let tSlots = 0;
+    let tBases = 0;
+    let wellEdgeSlot = false;
+    for (let r = 2; r < h - 1; r++) {
+      for (let c = 1; c < w - 1; c++) {
+        if (board[r][c] || board[r][c - 1] || board[r][c + 1]) continue;
+        if (board[r + 1][c]) continue;
+        if (!board[r + 1][c - 1] || !board[r + 1][c + 1]) continue;
+        if (r + 2 < h && !board[r + 2][c]) continue;
+        if (board[r - 1][c]) continue;
+
+        const leftRoof = !!board[r - 1][c - 1];
+        const rightRoof = !!board[r - 1][c + 1];
+
+        if (leftRoof !== rightRoof) {
+          const openC = leftRoof ? c + 1 : c - 1;
+          let skyClear = true;
+          for (let ur = r - 1; ur >= 0; ur--) {
+            if (board[ur][c] || board[ur][openC]) {
+              skyClear = false;
+              break;
+            }
+          }
+          if (skyClear) {
+            let rowFill = 0;
+            for (let fc = 0; fc < w; fc++) {
+              if (board[r + 1][fc]) rowFill++;
+            }
+            tSlots++;
+            if (c >= w - 3) wellEdgeSlot = true;
+            adj += 52 + rowFill;
+            if (tSlots >= 2) break;
+          }
+        } else if (includeBase && !leftRoof && !rightRoof && holes <= maxBaseHoles && tBases === 0) {
+          let skyClear = true;
+          for (let ur = r - 1; ur >= 0; ur--) {
+            if (board[ur][c - 1] || board[ur][c] || board[ur][c + 1]) {
+              skyClear = false;
+              break;
+            }
+          }
+          if (skyClear) {
+            tBases++;
+            adj += 18;
+          }
+        }
+      }
+      if (tSlots >= 2) break;
+    }
+    return { adj, tSlots, tBases, wellEdgeSlot };
+  }
+
+  function scoreTSTTargets(board, w, h) {
+    let best = 0;
+    const isSolid = (c, r) => (c < 0 || c >= w || r >= h ? true : r >= 0 && !!board[r][c]);
+    const isEmpty = (c, r) => c >= 0 && c < w && r >= 0 && r < h && !board[r][c];
+    const skyClear = (c, maxR) => {
+      if (c < 0 || c >= w) return false;
+      for (let ur = maxR; ur >= 0; ur--) {
+        if (board[ur][c]) return false;
+      }
+      return true;
+    };
+
+    let minR = h - 1;
+    for (let r = 0; r < h; r++) {
+      let any = false;
+      for (let c = 0; c < w; c++) {
+        if (board[r][c]) {
+          any = true;
+          break;
+        }
+      }
+      if (any) {
+        minR = r;
+        break;
+      }
+    }
+    const startTy = Math.max(4, minR - 1);
+
+    for (let ty = startTy; ty < h - 1; ty++) {
+      for (let tx = 1; tx < w - 1; tx++) {
+        // Vertical 3-cell spine must be empty and floor under (tx, ty+1) solid.
+        if (!isEmpty(tx, ty - 1) || !isEmpty(tx, ty) || !isEmpty(tx, ty + 1)) continue;
+        if (!isSolid(tx, ty + 2)) continue;
+        if (!isEmpty(tx, ty - 2)) continue;
+
+        for (const dir of [1, -1]) {
+          // dir=1: facing right (r=1, ex=tx+1, drop at sx=tx+2 or tx+3); dir=-1: mirror.
+          const outer = tx - dir;
+          const snout = tx + dir;
+          const slide1 = tx + 2 * dir;
+          const slide2 = tx + 3 * dir;
+          if (snout < 0 || snout >= w || outer < 0 || outer >= w) continue;
+
+          if (!isEmpty(snout, ty)) continue;
+          if (!isSolid(snout, ty + 1)) continue;
+          if (!isSolid(outer, ty - 1) || !isSolid(outer, ty) || !isSolid(outer, ty + 1)) continue;
+          if (!isEmpty(snout, ty - 2)) continue;
+
+          const hasCorner = isSolid(snout, ty - 1);
+          const hasTooth = isSolid(tx, ty - 3);
+          // 1-cell slide: T(r=0) lands at sx=slide1 -> spans [snout, slide1, slide2] at ty-2, top at (slide1, ty-3)
+          const slide1Reachable =
+            slide1 >= 0 &&
+            slide1 < w &&
+            slide2 >= 0 &&
+            slide2 < w &&
+            isEmpty(slide1, ty - 2) &&
+            isEmpty(slide2, ty - 2) &&
+            isEmpty(snout, ty - 3) &&
+            isEmpty(slide1, ty - 3) &&
+            skyClear(snout, ty - 3) &&
+            skyClear(slide1, ty - 3) &&
+            skyClear(slide2, ty - 2) &&
+            (isSolid(slide1, ty - 1) || isSolid(slide2, ty - 1) || hasCorner);
+          // 2-cell slide: T(r=0) lands at sx=slide2 and slides 2 cells left to snout (tx+dir)
+          const slide3 = tx + 4 * dir;
+          const slide2Reachable =
+            !slide1Reachable &&
+            slide2 >= 0 &&
+            slide2 < w &&
+            slide3 >= 0 &&
+            slide3 < w &&
+            isEmpty(slide1, ty - 2) &&
+            isEmpty(slide2, ty - 2) &&
+            isEmpty(slide3, ty - 2) &&
+            isEmpty(slide1, ty - 3) &&
+            isEmpty(slide2, ty - 3) &&
+            skyClear(slide1, ty - 3) &&
+            skyClear(slide2, ty - 3) &&
+            skyClear(slide3, ty - 2) &&
+            (isSolid(slide1, ty - 1) || isSolid(slide2, ty - 1) || isSolid(slide3, ty - 1));
+          const canSlideEntry = slide1Reachable || slide2Reachable;
+
+          let rowFill = 0;
+          for (let fc = 0; fc < w; fc++) {
+            if (board[ty - 1][fc]) rowFill++;
+            if (board[ty][fc]) rowFill++;
+            if (board[ty + 1][fc]) rowFill++;
+          }
+
+          let score = 0;
+          if (hasCorner && hasTooth && canSlideEntry) {
+            // Ready-to-fire TST slot (compensates the 5 intentional overhang holes).
+            score = 148 + rowFill * 2.2;
+          } else if (hasCorner && canSlideEntry && skyClear(tx, ty - 3)) {
+            // TST shell waiting only for overhang tooth at (tx, ty-3).
+            score = 84 + rowFill * 1.1;
+          } else if (hasTooth && isEmpty(snout, ty - 1) && canSlideEntry) {
+            // Shell waiting for overhang corner at (snout, ty-1).
+            score = 62 + rowFill * 0.8;
+          } else if (hasCorner && isEmpty(tx, ty - 3) && isEmpty(slide1, ty - 2)) {
+            score = 36 + rowFill * 0.5;
+          }
+          if (score > best) best = score;
+        }
+      }
+    }
+    return best;
+  }
+
+  function makeOpenerBlueprints(w, h) {
+    // Rows specified as rowFromBottom (0 = h-1).
+    const mirror = (cells) => cells.map(([c, rb, wt]) => [w - 1 - c, rb, wt]);
+
+    // DT Cannon (left TST col 2 + overhang tooth at (2, 4), keep cols 3..5 row 3 open for T entry):
+    const dtFill = [
+      [0, 0, 4.5], [1, 0, 4.5], [3, 0, 4.5], [4, 0, 4], [5, 0, 4], [6, 0, 3.5], [7, 0, 3.5], [8, 0, 3], [9, 0, 3],
+      [0, 1, 4.5], [1, 1, 4.5], [4, 1, 3.5], [5, 1, 3.5], [6, 1, 3], [7, 1, 3], [8, 1, 3], [9, 1, 3],
+      [1, 2, 6.5], [3, 2, 8], [4, 2, 3.5], [5, 2, 3], [7, 2, 2.5], [8, 2, 2.5],
+      [1, 3, 6.5],
+      [1, 4, 6.5], [2, 4, 12]
+    ];
+    const dtEmpty = [
+      [2, 0, 16], [2, 1, 16], [3, 1, 14], [2, 2, 16], [2, 3, 15], [3, 3, 14], [4, 3, 12], [5, 3, 10], [3, 4, 10], [4, 4, 9]
+    ];
+
+    // C-Spin (left TST col 2 rows 1..3 + bottom TSD row 0 + tooth (2, 5)):
+    const csFill = [
+      [0, 0, 4], [1, 0, 6], [3, 0, 6], [4, 0, 3.5], [5, 0, 3.5], [6, 0, 3], [7, 0, 3], [8, 0, 3], [9, 0, 3],
+      [0, 1, 4], [1, 1, 6.5], [3, 1, 6], [4, 1, 3.5], [5, 1, 3], [6, 1, 3], [7, 1, 3],
+      [1, 2, 6.5], [4, 2, 3.5], [5, 2, 3],
+      [1, 3, 6.5], [3, 3, 8.5],
+      [2, 5, 12]
+    ];
+    const csEmpty = [
+      [2, 0, 15], [2, 1, 16], [2, 2, 16], [3, 2, 14], [2, 3, 15],
+      [1, 4, 8], [2, 4, 15], [3, 4, 13], [4, 4, 11], [5, 4, 9],
+      [3, 5, 10], [4, 5, 8]
+    ];
+
+    return [
+      { fill: dtFill, empty: dtEmpty, h },
+      { fill: mirror(dtFill), empty: mirror(dtEmpty), h },
+      { fill: csFill, empty: csEmpty, h },
+      { fill: mirror(csFill), empty: mirror(csEmpty), h }
+    ];
+  }
+
+  function scoreOpenerBlueprints(board, w, h) {
+    const bps = makeOpenerBlueprints(w, h);
+    let best = -Infinity;
+    for (let i = 0; i < bps.length; i++) {
+      const bp = bps[i];
+      let s = 0;
+      for (let j = 0; j < bp.fill.length; j++) {
+        const [c, rb, wt] = bp.fill[j];
+        const r = h - 1 - rb;
+        if (r >= 0 && board[r][c]) s += wt;
+      }
+      for (let j = 0; j < bp.empty.length; j++) {
+        const [c, rb, pen] = bp.empty[j];
+        const r = h - 1 - rb;
+        if (r >= 0 && board[r][c]) s -= pen;
+      }
+      if (s > best) best = s;
+    }
+    return best;
+  }
+
+  window.__TA_STRATEGIES = {
+    clean: {
+      label: "Clean / Downstack",
+      weightScale: { holes: 1.15 },
+      scoreAdjust({ linesCleared, coveredBlocks }) {
+        if (coveredBlocks === 0) return 0;
+        return linesCleared * 12 - coveredBlocks * 2.2;
+      }
+    },
+
+    tetris: {
+      label: "Tetris / B2B",
+      isWellCol: (c, w) => c === w - 1,
+      scoreAdjust({ board, w, h, linesCleared, holes, placedInCol }) {
+        const wellCol = w - 1;
+        if (linesCleared === 4) return 48;
+
+        let adj = 0;
+        if (linesCleared > 0 && holes === 0) adj -= 4;
+        if (placedInCol(wellCol)) adj -= holes === 0 ? 22 : 8;
+
+        // Reward keeping the right column clear as a clean Tetris well.
+        let wellClean = true;
+        for (let r = 0; r < h; r++) {
+          if (board[r][wellCol]) {
+            wellClean = false;
+            break;
+          }
+        }
+        if (wellClean) adj += 7;
+        return adj;
+      },
+      holdMarginAdjust({ holdUpper }) {
+        return holdUpper === "I" ? 22 : 0;
+      }
+    },
+
+    tspin: {
+      label: "T-Spin / B2B",
+      allowTSpin: true,
+      weightScale: { holes: 0.9, wells: 0.8 },
+      scoreAdjust({ board, w, h, linesCleared, holes, maxHeight, tspin, b2b }) {
+        let adj = 0;
+
+        if (tspin === 2 && linesCleared >= 2) {
+          adj += (linesCleared === 3 ? 105 : 85) + (b2b > 0 ? 15 : 0);
+        } else if (tspin === 2 && linesCleared === 1) {
+          adj += 45 + (b2b > 0 ? 8 : 0);
+        } else if (tspin === 1 && linesCleared >= 1) {
+          adj += 20;
+        } else if (linesCleared === 4) {
+          adj += 42 + (b2b > 0 ? 10 : 0);
+        } else if (linesCleared > 0 && holes === 0 && maxHeight < 13) {
+          adj -= 7;
+        }
+
+        // Reward ready TSD overhangs and open T-bases (_| |_) when board is clean.
+        adj += scoreTSDTargets(board, w, h, holes, true).adj;
+
+        return adj;
+      },
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv }) {
+        if (bestTspinLv > 0) return 40;
+        if (holdUpper === "T") return 30;
+        if (pieceUpper === "T") return !holdUpper ? -30 : -20;
+        if (holdUpper === "I") return 10;
+        return 0;
+      }
+    },
+
+    tst: {
+      label: "TST / Openers",
+      allowTSpin: true,
+      strictOpener: true,
+      weightScale: { holes: 0.82, wells: 0.72 },
+      scoreAdjust({ board, w, h, linesCleared, holes, coveredBlocks, maxHeight, tspin, b2b, pieceType, piecesPlaced }) {
+        let adj = 0;
+        const emergency = maxHeight >= 15 || (holes >= 9 && coveredBlocks >= 18);
+        const tstScore = maxHeight >= 15 ? 0 : scoreTSTTargets(board, w, h);
+
+        if (tspin === 2 && linesCleared === 3) {
+          adj += 210 + (b2b > 0 ? 28 : 0);
+        } else if (tspin === 2 && linesCleared === 2) {
+          // Keep TSD strong, but don't cash out a built TST shell unless it's high/clean.
+          adj += (tstScore >= 70 && piecesPlaced >= 0 && piecesPlaced < 16 ? 78 : 106) + (b2b > 0 ? 18 : 0);
+        } else if (tspin === 2 && linesCleared === 1) {
+          // Avoid cheap T-Spin Singles sabotaging an open TST / opener shell.
+          adj += (piecesPlaced >= 0 && piecesPlaced < 18 ? 16 : 38) + (b2b > 0 ? 8 : 0);
+        } else if (tspin === 1 && linesCleared >= 1) {
+          adj += 14;
+        } else if (linesCleared === 4) {
+          adj += 48 + (b2b > 0 ? 12 : 0);
+        } else if (linesCleared > 0 && holes === 0 && maxHeight < 13) {
+          adj -= 10;
+        }
+
+        // Save T pieces for actual T-Spins during opener/midgame instead of burning them flat.
+        if (pieceType === "T" && tspin === 0 && piecesPlaced >= 0 && piecesPlaced < 12) {
+          adj -= 28;
+        }
+
+        if (emergency && tstScore < 90) {
+          adj += linesCleared * 14 - coveredBlocks * 2.1;
+        } else {
+          const tsdRes = scoreTSDTargets(board, w, h, holes, true);
+          // When a TST setup is actively forming, prioritize TST over casual TSDs.
+          adj += tstScore + tsdRes.adj * (tstScore >= 60 ? 0.45 : 0.72);
+
+          // Early-game DT Cannon / C-Spin opener guidance (first 2 bags).
+          if (piecesPlaced >= 0 && piecesPlaced < 14 && maxHeight <= 11 && holes <= 6) {
+            const fade = Math.max(0.3, 1 - piecesPlaced / 15);
+            adj += scoreOpenerBlueprints(board, w, h) * 0.85 * fade;
+          }
+        }
+
+        return adj;
+      },
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, piecesPlaced }) {
+        if (bestTspinLv > 0) return 45;
+        if (piecesPlaced >= 0 && piecesPlaced < 12 && pieceUpper === "T" && !holdUpper) {
+          return -55;
+        }
+        if (holdUpper === "T") return 34;
+        if (pieceUpper === "T") return !holdUpper ? -34 : -22;
+        if (holdUpper === "I") return 10;
+        return 0;
+      }
+    },
+
+    hybrid: {
+      label: "TSD Hybrid / Downstack",
+      allowTSpin: true,
+      isWellCol: (c, w) => c === w - 1,
+      weightScale: { holes: 0.94, wells: 0.85 },
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        colHeights,
+        placedInCol,
+        tspin,
+        b2b,
+        holdUpper,
+        prevHoles,
+        prevStackHeight
+      }) {
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const wellCol = w - 1;
+        const tsd = maxHeight >= 16 ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false } : scoreTSDTargets(board, w, h, holes, true, 1);
+
+        // Clean Donate TSD allows 1-2 temporary holes while bridging a ready slot;
+        // otherwise high stack or messy holes switch automatically to downstack.
+        const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 11;
+        const inDownstack = !isCleanDonate && (curHoles >= 2 || curHeight >= 11);
+
+        let adj = 0;
+
+        if (inDownstack) {
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 115 : 94) + (b2b > 0 ? 15 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 48 + (b2b > 0 ? 8 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 22;
+          } else if (linesCleared === 4) {
+            adj += 58 + (b2b > 0 ? 14 : 0);
+          }
+
+          // Auto-downstack: strongly reward uncovering/eliminating garbage holes & dropping height.
+          adj += linesCleared * (curHeight >= 13 ? 22 : 14);
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 20;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.45;
+          if (curHeight < 13 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+            adj += tsd.adj * 0.65;
+          }
+          return adj;
+        }
+
+        // Offense mode: TSD + Donate TSD + Quad B2B hybrid.
+        if (tspin === 2 && linesCleared >= 2) {
+          adj += (linesCleared === 3 ? 132 : 110) + (b2b > 0 ? 18 : 0);
+        } else if (tspin === 2 && linesCleared === 1) {
+          adj += 38 + (b2b > 0 ? 8 : 0);
+        } else if (tspin === 1 && linesCleared >= 1) {
+          adj += 18;
+        } else if (linesCleared === 4) {
+          adj += 72 + (b2b > 0 ? 16 : 0);
+        } else if (linesCleared > 0 && holes === 0 && maxHeight < 11) {
+          adj -= 12;
+        }
+
+        // Keep Quad well (w-1) clean unless donating into a ready TSD or firing Quad/T-Spin.
+        const wellClean = colHeights[wellCol] === 0;
+        if (wellClean) adj += 12;
+        if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
+          adj -= holes === 0 ? 18 : 10;
+        }
+
+        // Donate + TSD setup bonus & Hold-T cash-out synergy.
+        adj += tsd.adj;
+        if (tsd.tSlots > 0 && holes <= 2) {
+          if (tsd.wellEdgeSlot) adj += 12;
+          if (holdUpper === "T") adj += 20;
+        }
+
+        return adj;
+      },
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, stackHeight, holes }) {
+        if (bestTspinLv > 0) return 42;
+        if ((typeof holes === "number" && holes >= 3) || stackHeight >= 11) {
+          return holdUpper === "T" ? 12 : 0;
+        }
+        if (holdUpper === "T") return 28;
+        if (pieceUpper === "T") return !holdUpper ? -28 : -18;
+        if (holdUpper === "I") return 18;
+        return 0;
+      }
+    }
+  };
+})();

@@ -1,0 +1,66 @@
+# แผนพัฒนาต่อยอด (`tetrio-auto` Roadmap)
+
+เอกสารรวบรวมรายการพัฒนาต่อยอดจากเวอร์ชัน **`1.5.0`** โดยทุกหัวข้อให้ทำตามกติกาใน [AGENTS.md](file:///h:/My%20Drive/tetrio-auto/AGENTS.md) (ทดสอบบน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) แบบ offline ก่อนเสมอ, ห้ามใช้ความเร็วสูงเกินไปบน TETR.IO จริง และอัปเดต `"version"` ใน [manifest.json](file:///h:/My%20Drive/tetrio-auto/manifest.json) ทุกครั้งที่แก้โค้ด)
+
+---
+
+## ลำดับความสำคัญและรายการพัฒนา
+
+### 1. โหมดจำลองสู้กัน 2 บอร์ด (`VS Duel`) ใน [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
+- **สถานะ**: `TODO` (แนะนำทำเป็นอันดับ 1 เพื่อใช้เป็นสนามวัดผลก่อนแก้ AI)
+- **เป้าหมาย**: จำลองการดวล 1v1 แบบ 60 FPS ระหว่าง 2 กลยุทธ์ (เช่น `hybrid` vs `tetris` vs `tst`) โดยรับ-ส่ง Attack / Garbage / Cancel ตามกติกา TETR.IO จริง
+- **ไฟล์ที่เกี่ยวข้อง**: [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
+- **เกณฑ์ผ่าน**:
+  - รองรับคำสั่ง เช่น `node sim.js --duel hybrid:tetris --seeds 10`
+  - รายงานผล **Win Rate**, **APM**, **PPS**, **Max B2B / Surge**, **Avg Game Time** และ `errors: 0`
+
+---
+
+### 2. Hold-Aware Lookahead (อ่านคอมโบควบคู่กับชิ้นใน Hold)
+- **สถานะ**: `TODO` (Priority: สูง)
+- **ปัญหาปัจจุบัน**: [`choosePlacement`](file:///h:/My%20Drive/tetrio-auto/bot.js) อ่านล่วงหน้าเฉพาะ `nextType` (`S.bag[0]`) แต่ยังไม่ประเมินกรณี *"วางชิ้นนี้แล้วกด Hold หยิบชิ้นใน Hold (`S.hold`) มายิงต่อทันที"*
+- **เป้าหมาย**: ให้ [`choosePlacement`](file:///h:/My%20Drive/tetrio-auto/bot.js) พิจารณา `max(nextType, holdUpper)` (โดยคิด penalty ของการเสียโอกาสหรือเงื่อนไข `!S.holdlocked` รอบถัดไป) และเก็บผลคะแนนเพิ่มสำหรับจังหวะ **Donate TSD** กับ **DT Cannon / C-Spin / TST**
+- **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [strategies.js](file:///h:/My%20Drive/tetrio-auto/strategies.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
+- **เกณฑ์ผ่าน**:
+  - `tst` ใน `sim.js` (`40l`, 10 seeds) ทำอัตรา **TST/เกม** สูงขึ้นจากเดิม (`~0.83 TST/เกม`) โดยไม่เพิ่ม `topouts`
+  - `hybrid` ทำ **TSD + Donate + Quad B2B** ได้สม่ำเสมอขึ้นโดย `stuckDrops = 0`
+
+---
+
+### 3. ปรับปรุง Finesse / ลด KPP (เร็วขึ้นโดยไม่ลด `speedMs`)
+- **สถานะ**: `TODO` (Priority: กลาง-สูง)
+- **ปัญหาปัจจุบัน**: สถิติจากเกมจริง (`40 LINES`, `Human / Balanced @ 135 ms`) ได้ `finesse % = 43.70%` (`161` faults, `4.45` keys/piece)
+- **เป้าหมาย**:
+  - ลด `overshootX` / `preMoves` ที่สิ้นเปลืองใน [`bot.js`](file:///h:/My%20Drive/tetrio-auto/bot.js)
+  - ปรับการเดินระยะไกล (3–5 ช่อง) ให้ลื่นและเนียนขึ้นในโหมด `Human` โดยยังรักษา human variance เพื่อไม่ให้ระบบกันโกงมองเป็นบอท
+- **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js) (เพิ่มตัวนับ `kpp` และ `finesseFaults` ถ้าต้องการวัดผล)
+- **เกณฑ์ผ่าน**:
+  - `PPS` เพิ่มขึ้นอย่างน้อย ~10–20% ที่ค่า `speedMs = 135` เท่าเดิม และ KPP ลดลงชัดเจนโดยไม่โดนตัดการเชื่อมต่อ
+
+---
+
+### 4. ปลดล็อก Soft Drop / T-Spin บนโหมดออนไลน์ `socket` (`strictNet`)
+- **สถานะ**: `TODO` (Priority: กลาง)
+- **ปัญหาปัจจุบัน**: [`tick`](file:///h:/My%20Drive/tetrio-auto/bot.js) กำหนด `allowSoftDrop = !strictNet` ทำให้ในห้องออนไลน์แบบ `socket` กลยุทธ์ `tspin`, `tst` และ `hybrid` ยิง T-Spin ไม่ได้ (`TSD = 0, TST = 0` ในผล `sim.js --net socket`)
+- **เป้าหมาย**: ออกแบบลำดับ `softDrop` + รอ server ack ให้รองรับ `socket` latency และ `SDF` อย่างเสถียร
+- **ไฟล์ที่เกี่ยวข้อง**: [bot.js](file:///h:/My%20Drive/tetrio-auto/bot.js), [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
+- **เกณฑ์ผ่าน**:
+  - `node sim.js --strategy hybrid --net socket --sdf 6 --speed 135 --seeds 5` ทำ `TSD > 0` โดยที่ `stuckDrops = 0`, `errors = 0`
+  - ทดสอบจริงในโหมดออนไลน์ความเร็วปลอดภัย (`125–145 ms`) แล้วไม่ desync/disconnect
+
+---
+
+### 5. กลยุทธ์ใหม่: `B2B Surge` หรือ `4-Wide / Combo`
+- **สถานะ**: `TODO` (Priority: ตามต้องการ)
+- **แนวคิด**:
+  - **`B2B Surge`**: ต่อโซ่ `B2B >= 4` (ผสม Quad + TSD) เพื่อปลดปล่อย **Surge** ใน TETR.IO Season 2 VS พร้อมระบบปล่อยโซ่เมื่อกองสูง
+  - **`4-Wide / Combo`**: ก่อกำแพงเหลือช่องว่าง 4 คอลัมน์แล้วไล่คอมโบต่อเนื่อง (เลือกเล่นแบบ Center หรือ Side 4-Wide)
+- **ไฟล์ที่เกี่ยวข้อง**: [strategies.js](file:///h:/My%20Drive/tetrio-auto/strategies.js), [README.md](file:///h:/My%20Drive/tetrio-auto/README.md), [STRATEGY_SCORES.md](file:///h:/My%20Drive/tetrio-auto/STRATEGY_SCORES.md)
+- **เกณฑ์ผ่าน**: มีชุดทดสอบเปรียบเทียบใน `sim.js` (`40l` + `cheese` + `duel`) และบันทึกคะแนนเทียบใน [STRATEGY_SCORES.md](file:///h:/My%20Drive/tetrio-auto/STRATEGY_SCORES.md)
+
+---
+
+## บันทึกอ้างอิงปัจจุบัน (`v1.5.0`)
+- คะแนนกลยุทธ์ทั้ง 5 ตัวล่าสุด: [STRATEGY_SCORES.md](file:///h:/My%20Drive/tetrio-auto/STRATEGY_SCORES.md)
+- เครื่องจำลอง 60 FPS: [sim.js](file:///h:/My%20Drive/tetrio-auto/sim.js)
+- กติกาการทำงานสำหรับ AI: [AGENTS.md](file:///h:/My%20Drive/tetrio-auto/AGENTS.md)

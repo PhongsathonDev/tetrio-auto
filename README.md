@@ -1,0 +1,69 @@
+# TETR.IO Auto (Solo + Online)
+
+บอทเล่น **TETR.IO** อัตโนมัติ ใช้ heuristic แบบ Dellacherie ประเมินทุกการหมุนและทุกคอลัมน์
+แล้วส่ง input ผ่านคิว input ของตัวเกมเอง (เหมือนรีเพลย์)
+
+รองรับทั้งโหมด solo (40L / Blitz / Zen) และเกม **ออนไลน์**
+ในโหมดออนไลน์บอทจะส่ง input ทีละ 1 ช่อง มี ack window 500ms และไม่ auto-retry
+
+> ⚠️ TETR.IO ไม่ได้ออกแบบมาให้ใช้บอทใน ranked โดยเฉพาะ ใช้แล้วอาจมีผลกับ rating
+> ถ้าโดน resync บอร์ด ให้ลดสปีดลงเป็น Chill/Normal
+
+---
+
+## วิธีติดตั้ง (Chrome / Edge)
+
+1. เปิด `chrome://extensions`
+2. เปิด **Developer mode** (มุมขวาบน)
+3. กด **Load unpacked**
+4. เลือกโฟลเดอร์ `tetrio-auto` นี้
+5. เปิด <https://tetr.io/>
+
+จะเห็น panel **TETR.IO AUTO** ที่มุมขวาล่างของหน้าเว็บ
+
+## วิธีใช้
+
+| ปุ่ม | ความหมาย |
+|---|---|
+| `START (Alt+B)` | เริ่ม / หยุดบอท (`Alt+B`) |
+| `Mode` | `Bot` / `Human` (สลับเร็วด้วย `Alt+M`) พร้อม `Style`: Beginner / Casual / Balanced / Pro / Master |
+| `Strategy` | กลยุทธ์วางตัว: `Clean / Downstack`, `Tetris / B2B`, `T-Spin / B2B`, `TST / Openers`, `TSD Hybrid / Downstack` |
+| `Speed` | ปรับความเร็วแบบ `ms` ด้วยสไลเดอร์ (6–240 ms) พร้อมปุ่ม `-` / `+` และคีย์ลัด `Alt+[` / `Alt+]` |
+| `2-ply` / `Tucks` | เปิด/ปิด การอ่านชิ้นถัดไปล่วงหน้า 1 ตัว และ การสไลด์เข้าช่องว่างใต้หลังคา |
+| `Retry` | กด AGAIN/RETRY ให้อัตโนมัติเมื่อจบเกม (เฉพาะ solo) |
+| ปุ่ม `-` | ย่อ panel |
+| ลากหัว panel | ย้ายตำแหน่ง ได้ตำแหน่งจะถูกจำไว้ |
+
+ขั้นตอนออนไลน์: เข้าเกม/ห้องให้เรียบร้อย → กด START → บอทจะเริ่มทำงานตอนนับถอยหลังจบ
+ขั้นตอน solo: เข้าโหมด → กด START → เริ่มเกม
+
+## ข้อควรรู้
+
+- รองรับ `_type = keyboard` (solo) และ `_type = socket` (ออนไลน์)
+  ดูรีเพลย์/สเปกเทตจะขึ้น `NO INPUT` เพราะบอทคุมไม่ได้
+- **Quick Play / Zenith Tower** เป็นออนไลน์แต่ใช้ input แบบ `keyboard`
+  บอทจึงจัดเป็นเส้นทางเร็ว (ส่งหลายช่องต่อ action) ไม่ใช่ 1 ช่องแบบ socket
+- โหมดออนไลน์ไม่ auto-retry เพราะต้องรอผล/ล็อบบี้เอง
+- ถ้าเจออาการชิ้นส่วนกระตุกหรือบอร์ดรีเซ็ต = server resync ให้ลด `Speed` ลง
+- ไม่มีการส่งข้อมูลออกนอกเครื่อง
+- ถ้า TETR.IO อัปเดตโครงสร้างภายในแล้วบอทหยุดทำงาน ให้รีเฟรชหน้าแล้วลองใหม่
+- บอทอ่าน `gsm.board` / `gsm.falling` และส่ง event เข้า `esm` โดยตรง ไม่ต้องใช้ OCR
+
+## ทดสอบแบบ Offline ด้วย Node Simulator
+
+สามารถทดสอบบอททั้งระบบแบบ **60 FPS** (จำลองฟิสิกส์การตก, `SDF`, `locking 0..30`, SRS JLSTZ/I/180 kicks, `esm.Push`, Hold และขยะ cheese) โดยไม่ต้องต่อ TETR.IO จริง:
+
+```bash
+node sim.js --strategy all --scenario 40l --seeds 4 --sdf 6 --verbose
+node sim.js --strategy hybrid --scenario cheese --seeds 5 --sdf 6
+node sim.js --strategy tst --sdf 41 --seeds 5
+```
+
+## ไฟล์ในโปรเจกต์
+
+- `manifest.json` — ตั้งค่า Chrome Extension (Manifest V3) โหลดสคริปต์เข้า `MAIN` world
+- `hook.js` — ดักจับ instance เกมของ TETR.IO และสถานะบอร์ด/input (`window.__TA`)
+- `strategies.js` — นิยามกลยุทธ์การวางตัว (`window.__TA_STRATEGIES`) เพิ่ม/แก้ไขกลยุทธ์ได้ในไฟล์เดียว
+- `bot.js` — ค้นหาตำแหน่งวาง (1-ply / 2-ply), Human Style, ระบบส่ง input และ UI panel
+- `sim.js` — ตัวจำลอง TETR.IO แบบ 60 FPS สำหรับทดสอบ offline ก่อนรันจริง
+- `AGENTS.md` — กติกาและข้อกำหนดสำหรับ AI ที่เข้ามาพัฒนา/ทดสอบโปรเจกต์ (ความเร็วปลอดภัยและการอัปเดตเวอร์ชัน)
