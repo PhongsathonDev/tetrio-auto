@@ -770,7 +770,7 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
 
         adj += f64::from(args.lc) * if ch_h >= 13 { 24.0 } else { 16.0 };
         if args.lc > 0 && args.combo >= 1 {
-            adj += 10.0 + f64::from(args.combo.min(8)) * 11.0;
+            adj += 18.0 + f64::from(args.combo.min(10)) * 13.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
@@ -800,20 +800,21 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
         adj += 96.0 + b2b_boost;
     } else if args.lc > 0 && args.b2b >= 4 && (ch_h >= 9 || args.holes >= 1) {
         adj += 38.0 + f64::from(args.b2b.min(6)) * 5.0;
-    } else if args.lc > 0 && args.b2b == 0 && args.combo >= 1 {
-        adj += 14.0 + f64::from(args.combo.min(8)) * 9.0;
-    } else if args.lc > 0 && args.holes <= 1 && args.max_h < 11 {
-        adj -= if args.b2b > 0 {
-            55.0 + f64::from(args.b2b.min(5)) * 8.0
+    } else if args.lc > 0 && args.combo >= 1 {
+        let b2b_break_cost = if args.b2b >= 2 && args.combo < 2 {
+            24.0 + f64::from(args.b2b) * 5.0
         } else {
-            14.0
+            0.0
         };
+        adj += 20.0 + f64::from(args.combo.min(10)) * 12.0 - b2b_break_cost;
+    } else if args.lc >= 2 && args.b2b == 0 && ch_h >= 5 {
+        adj += 14.0 + f64::from(args.lc) * 4.0;
+    } else if args.lc > 0 && args.holes <= 1 && args.max_h < 11 && args.b2b > 0 {
+        adj -= 55.0 + f64::from(args.b2b.min(5)) * 8.0;
     }
 
-    if args.lc > 0 && args.combo >= 1 {
-        let base_c = if is_b2b_clear { 14.0 } else { 4.0 };
-        let mult_c = if is_b2b_clear { 9.5 } else { 7.0 };
-        adj += base_c + f64::from(args.combo.min(8)) * mult_c;
+    if args.lc > 0 && args.combo >= 1 && is_b2b_clear {
+        adj += 20.0 + f64::from(args.combo.min(10)) * 12.0;
     }
 
     if args.col_heights[wc] == 0 {

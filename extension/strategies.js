@@ -1061,7 +1061,7 @@
 
           adj += linesCleared * (curHeight >= 13 ? 24 : 16);
           if (linesCleared > 0 && combo >= 1) {
-            adj += 10 + Math.min(8, combo) * 11;
+            adj += 18 + Math.min(10, combo) * 13;
           }
           if (prevHoles >= 0) {
             if (holes < curHoles) adj += (curHoles - holes) * 24;
@@ -1074,7 +1074,7 @@
           return adj;
         }
 
-        // Tempo offense: protect B2B into Surge (B2B>=4) with Quad + TSD, and chain combos.
+        // Tempo offense: protect B2B into Surge (B2B>=4) with Quad + TSD, and chain deep combos.
         const b2bBoost = Math.min(6, b2b) * 5;
         const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
         if (tspin === 2 && linesCleared >= 2) {
@@ -1087,15 +1087,19 @@
           adj += 96 + b2bBoost;
         } else if (linesCleared > 0 && b2b >= 4 && (curHeight >= 9 || holes >= 1)) {
           adj += 38 + Math.min(6, b2b) * 5;
-        } else if (linesCleared > 0 && b2b === 0 && combo >= 1) {
-          // No active B2B to lose: keep the combo chain alive.
-          adj += 14 + Math.min(8, combo) * 9;
+        } else if (linesCleared > 0 && combo >= 1) {
+          // Active combo: keep chaining; only slightly discourage breaking high B2B (<4) at low combo.
+          const b2bBreakCost = b2b >= 2 && combo < 2 ? 24 + b2b * 5 : 0;
+          adj += 20 + Math.min(10, combo) * 12 - b2bBreakCost;
+        } else if (linesCleared >= 2 && b2b === 0 && curHeight >= 5) {
+          // Start a combo chain cleanly when not in an active B2B.
+          adj += 14 + linesCleared * 4;
         } else if (linesCleared > 0 && holes <= 1 && maxHeight < 11) {
-          adj -= b2b > 0 ? 55 + Math.min(5, b2b) * 8 : 14;
+          if (b2b > 0) adj -= 55 + Math.min(5, b2b) * 8;
         }
 
-        if (linesCleared > 0 && combo >= 1) {
-          adj += (isB2bClear ? 14 : 4) + Math.min(8, combo) * (isB2bClear ? 9.5 : 7.0);
+        if (linesCleared > 0 && combo >= 1 && isB2bClear) {
+          adj += 20 + Math.min(10, combo) * 12;
         }
 
         if (colHeights[wellCol] === 0) adj += 18;
@@ -1110,8 +1114,9 @@
         }
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes, b2b }) {
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes, b2b, combo }) {
         if (bestTspinLv > 0) return 40;
+        if (combo >= 1 && altLinesCleared > 0) return -18 - Math.min(4, combo) * 3;
         if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
         if (holdUpper === "I" && altLinesCleared === 4) return -14;
         if (b2b >= 4 && altLinesCleared >= 2) return -12;
