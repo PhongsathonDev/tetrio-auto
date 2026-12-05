@@ -3,7 +3,7 @@
 use crate::engine::{Key, TetrioSimEngine};
 use crate::planner::{
     BitBoard, GravitySearchCtx, HumanStyleCfg, PlanStep, StrategyKind, choose_placement,
-    hold_margin_adjust,
+    hold_margin_adjust, solve_pc,
 };
 use crate::rules::{Piece, Rng, get_kick_table};
 
@@ -521,33 +521,62 @@ impl BotPlayer {
                 None
             };
 
-            let Some(best) = choose_placement(
-                &bb,
-                piece.piece,
-                piece.r,
-                next_type,
-                eng.hold,
-                next_next_type,
-                next3_type,
-                strat,
-                self.cfg.lookahead,
-                allow_tucks && !use_bfs,
-                allow_tspin,
-                is_human,
-                &style_cfg,
-                stack_height,
-                visible_h,
-                self.combo,
-                self.b2b,
-                serial,
-                false,
-                gctx,
-                &mut self.rng,
-            ) else {
-                return;
+            let pc_hint = if strat == StrategyKind::AllClear && !use_bfs && !self.is_replan {
+                let bag_vec: Vec<Piece> = eng.bag.iter().copied().take(5).collect();
+                solve_pc(
+                    &bb,
+                    piece.piece,
+                    eng.hold,
+                    &bag_vec,
+                    !eng.holdlocked && self.hold_used != serial,
+                )
+            } else {
+                None
             };
 
-            if !self.is_replan && !eng.holdlocked && self.hold_used != serial {
+            if let Some((true, _)) = pc_hint {
+                self.send(eng, &[Key::Hold]);
+                self.record_send_time(eng);
+                self.hold_used = serial;
+                self.move_streak = 0;
+                self.move_dir = 0;
+                self.next_at = now_ms
+                    + self.step_delay(act, strict_net, if urgent { 0.55 } else { 1.15 }, 10.0);
+                return;
+            }
+
+            let (best, pc_locked) = if let Some((false, Some(pc_cand))) = pc_hint {
+                (pc_cand, true)
+            } else {
+                let Some(chosen) = choose_placement(
+                    &bb,
+                    piece.piece,
+                    piece.r,
+                    next_type,
+                    eng.hold,
+                    next_next_type,
+                    next3_type,
+                    strat,
+                    self.cfg.lookahead,
+                    allow_tucks && !use_bfs,
+                    allow_tspin,
+                    is_human,
+                    &style_cfg,
+                    stack_height,
+                    visible_h,
+                    self.combo,
+                    self.b2b,
+                    serial,
+                    false,
+                    gctx,
+                    &mut self.rng,
+                ) else {
+                    return;
+                };
+                (chosen, false)
+            };
+
+            if !pc_locked && !self.is_replan && !eng.holdlocked && self.hold_used != serial {
                 let alt = eng.hold.or(next_type);
                 let mut should_hold = false;
                 let p_upper = piece.piece.upper();

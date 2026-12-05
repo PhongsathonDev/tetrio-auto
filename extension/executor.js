@@ -21,7 +21,8 @@
     bellRandom,
     jitterDelay
   } = core;
-  const { fits, evalBoard, boardMetrics, placements, choosePlacement, getPieceKicks } = core.planner;
+  const { fits, evalBoard, boardMetrics, placements, choosePlacement, getPieceKicks, solvePC } =
+    core.planner;
 
   const pendingKeyups = new Map();
   const lastKeyupMap = new Map();
@@ -794,27 +795,57 @@
         prevStackHeight: stackHeight,
         gravityCtx
       };
-      const best = choosePlacement(
-        game,
-        S.board,
-        piece.type,
-        piece.r,
-        nextType,
-        settings.strategy,
-        settings.lookahead,
-        allowTucks && !useBfs,
-        isHuman,
-        styleCfg,
-        stackHeight,
-        visibleH,
-        stateCtx
-      );
+      const pcHint =
+        settings.strategy === "allclear" && !useBfs && !bot.isReplan && typeof solvePC === "function"
+          ? solvePC(
+              game,
+              S.board,
+              piece.type,
+              S.hold || null,
+              S.bag || [],
+              !S.holdlocked && bot.holdUsed !== serial
+            )
+          : null;
+
+      if (pcHint && pcHint.useHold) {
+        if (!send(game, ["hold"], isHuman)) return;
+        bot.lastKeyAt = now;
+        bot.holdUsed = serial;
+        bot.moveStreak = 0;
+        bot.moveDir = 0;
+        bot.status = "hold";
+        bot.nextAt = now + stepDelay(urgent ? 0.55 : 1.15);
+        return;
+      }
+
+      let best = null;
+      let pcLocked = false;
+      if (pcHint && !pcHint.useHold && pcHint.cand) {
+        best = pcHint.cand;
+        pcLocked = true;
+      } else {
+        best = choosePlacement(
+          game,
+          S.board,
+          piece.type,
+          piece.r,
+          nextType,
+          settings.strategy,
+          settings.lookahead,
+          allowTucks && !useBfs,
+          isHuman,
+          styleCfg,
+          stackHeight,
+          visibleH,
+          stateCtx
+        );
+      }
       if (!best) {
         bot.status = "no placement";
         return;
       }
 
-      if (!bot.isReplan && !S.holdlocked && bot.holdUsed !== serial) {
+      if (!pcLocked && !bot.isReplan && !S.holdlocked && bot.holdUsed !== serial) {
         const alt = S.hold || (S.bag && S.bag[0]);
         let shouldHold = false;
 

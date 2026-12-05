@@ -904,6 +904,178 @@ fn eval_2ply_or_3ply(
     best
 }
 
+pub fn solve_pc(
+    board: &BitBoard,
+    cur_piece: Piece,
+    hold_piece: Option<Piece>,
+    bag: &[Piece],
+    can_hold_now: bool,
+) -> Option<(bool, Option<PlacementCandidate>)> {
+    let (stack_h, holes) = board.metrics();
+    if holes > 0 || stack_h == 0 || stack_h > 4 {
+        return None;
+    }
+    let box_h: usize = if stack_h <= 2 { 2 } else { 4 };
+    let top_r = board.h - box_h;
+    let w = board.w.min(10);
+    let mut empty = 0usize;
+    for r in 0..box_h {
+        for c in 0..w {
+            if !board.get(top_r + r, c) {
+                empty += 1;
+            }
+        }
+    }
+    if empty == 0 || empty > 20 || !empty.is_multiple_of(4) {
+        return None;
+    }
+
+    let mut queue = Vec::with_capacity(1 + bag.len().min(5));
+    queue.push(cur_piece);
+    for &p in bag.iter().take(5) {
+        queue.push(p);
+    }
+    let mut nodes_left = 1500i32;
+    pc_dfs(
+        board,
+        box_h,
+        0,
+        hold_piece,
+        &queue,
+        can_hold_now,
+        &mut nodes_left,
+    )
+}
+
+fn pc_box_parity_ok(board: &BitBoard, box_h: usize) -> bool {
+    let top_r = board.h - box_h;
+    let w = board.w.min(10);
+    let mut visited = [false; 40];
+    let mut stack = [(0usize, 0usize); 40];
+    for r in 0..box_h {
+        for c in 0..w {
+            let idx = r * 10 + c;
+            if visited[idx] || board.get(top_r + r, c) {
+                continue;
+            }
+            visited[idx] = true;
+            let mut sp = 1usize;
+            stack[0] = (r, c);
+            let mut sz = 0usize;
+            while sp > 0 {
+                sp -= 1;
+                let (cr, cc) = stack[sp];
+                sz += 1;
+                let dirs = [
+                    (cr.wrapping_sub(1), cc),
+                    (cr + 1, cc),
+                    (cr, cc.wrapping_sub(1)),
+                    (cr, cc + 1),
+                ];
+                for (nr, nc) in dirs {
+                    if nr < box_h && nc < w {
+                        let nidx = nr * 10 + nc;
+                        if !visited[nidx] && !board.get(top_r + nr, nc) {
+                            visited[nidx] = true;
+                            stack[sp] = (nr, nc);
+                            sp += 1;
+                        }
+                    }
+                }
+            }
+            if !sz.is_multiple_of(4) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn pc_dfs(
+    board: &BitBoard,
+    box_h: usize,
+    idx: usize,
+    hold: Option<Piece>,
+    queue: &[Piece],
+    can_hold: bool,
+    nodes_left: &mut i32,
+) -> Option<(bool, Option<PlacementCandidate>)> {
+    if *nodes_left <= 0 {
+        return None;
+    }
+    *nodes_left -= 1;
+
+    if !pc_box_parity_ok(board, box_h) {
+        return None;
+    }
+    if idx >= queue.len() {
+        return None;
+    }
+
+    let p_cur = queue[idx];
+    let mut choices: [(bool, Piece, usize, Option<Piece>); 2] =
+        [(false, p_cur, idx + 1, hold), (false, p_cur, idx + 1, hold)];
+    let mut choice_len = 1usize;
+    if can_hold {
+        if let Some(hp) = hold {
+            if hp != p_cur {
+                choices[1] = (true, hp, idx + 1, Some(p_cur));
+                choice_len = 2;
+            }
+        } else if idx + 1 < queue.len() && queue[idx + 1] != p_cur {
+            choices[1] = (true, queue[idx + 1], idx + 2, Some(p_cur));
+            choice_len = 2;
+        }
+    }
+
+    for &(use_hold, piece, next_idx, next_hold) in &choices[..choice_len] {
+        let cfg = SearchCfg {
+            preferred_r: 0,
+            strat: StrategyKind::AllClear,
+            allow_tucks: true,
+            allow_tspin: true,
+            combo: 0,
+            b2b: 0,
+            pieces_placed: -1,
+            hold_upper: "",
+        };
+        let mut cands = find_placements_inner(board, piece, &cfg);
+        cands.sort_by(|a, b| {
+            b.score1
+                .partial_cmp(&a.score1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for c in cands {
+            let (nmh, _) = c.next_board.metrics();
+            let lc = c.lines_cleared as usize;
+            if lc > 0 && nmh == 0 {
+                return Some((use_hold, if use_hold { None } else { Some(c) }));
+            }
+            if lc >= box_h {
+                continue;
+            }
+            let next_box_h = box_h - lc;
+            if nmh > next_box_h as i32 {
+                continue;
+            }
+            if pc_dfs(
+                &c.next_board,
+                next_box_h,
+                next_idx,
+                next_hold,
+                queue,
+                true,
+                nodes_left,
+            )
+            .is_some()
+            {
+                return Some((use_hold, if use_hold { None } else { Some(c) }));
+            }
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn choose_placement(
     board: &BitBoard,

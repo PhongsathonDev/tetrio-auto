@@ -710,9 +710,9 @@ fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
         }
 
         if bad_regions == 0 && total_empty > 0 {
-            adj += if good_regions == 1 { 44.0 } else { 20.0 };
+            adj += if good_regions == 1 { 52.0 } else { 20.0 };
         } else if bad_regions > 0 {
-            adj -= f64::from(bad_regions) * 30.0 + f64::from(bad_rem) * 6.0;
+            adj -= f64::from(bad_regions) * 32.0 + f64::from(bad_rem) * 6.0;
         }
 
         adj += if args.max_h <= 2 { 32.0 } else { 24.0 };
@@ -720,13 +720,31 @@ fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
         // Avoid breaking a clean PC box with premature non-PC line clears
         if args.lc > 0 {
             adj -= match args.lc {
-                1 => 52.0,
-                2 => 36.0,
-                _ => 26.0,
+                1 => 56.0,
+                2 => 38.0,
+                _ => 28.0,
             };
         }
 
-        // Prefer clean 4-high / 0-high columns over jagged 3-high columns
+        // Prefer clean 4-high / 0-high columns and edge-contiguous 4-high side blocks (PCO style)
+        let mut left_wall = 0;
+        for &ch in args.col_heights.iter().take(w) {
+            if ch == 4 {
+                left_wall += 1;
+            } else {
+                break;
+            }
+        }
+        let mut right_wall = 0;
+        for c in (0..w).rev() {
+            if args.col_heights[c] == 4 {
+                right_wall += 1;
+            } else {
+                break;
+            }
+        }
+        adj += f64::from(left_wall.max(right_wall)) * 6.0;
+
         for c in 0..w {
             let ch = args.col_heights[c];
             if ch == 4 {
@@ -895,8 +913,7 @@ pub fn hold_margin_adjust(
         }
         StrategyKind::AllClear => {
             if holes == 0 && stack_height <= 5 {
-                // In PC box mode, swap freely if it helps complete a PC
-                -8.0
+                8.0
             } else if best_tspin_lv > 0 && (holes > 0 || stack_height >= 6) {
                 30.0
             } else {

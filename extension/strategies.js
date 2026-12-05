@@ -861,19 +861,31 @@
           }
 
           if (badRegions === 0 && totalEmpty > 0) {
-            adj += goodRegions === 1 ? 44 : 20;
+            adj += goodRegions === 1 ? 52 : 20;
           } else if (badRegions > 0) {
-            adj -= badRegions * 30 + badRem * 6;
+            adj -= badRegions * 32 + badRem * 6;
           }
 
           adj += maxHeight <= 2 ? 32 : 24;
 
           // Avoid breaking a clean PC box with premature non-PC line clears
           if (linesCleared > 0) {
-            adj -= linesCleared === 1 ? 52 : linesCleared === 2 ? 36 : 26;
+            adj -= linesCleared === 1 ? 56 : linesCleared === 2 ? 38 : 28;
           }
 
-          // Prefer clean 4-high / 0-high columns over jagged 3-high columns
+          // Prefer clean 4-high / 0-high columns and edge-contiguous 4-high side blocks (PCO style)
+          let leftWall = 0;
+          for (let c = 0; c < bw; c++) {
+            if (colHeights[c] === 4) leftWall++;
+            else break;
+          }
+          let rightWall = 0;
+          for (let c = bw - 1; c >= 0; c--) {
+            if (colHeights[c] === 4) rightWall++;
+            else break;
+          }
+          adj += Math.max(leftWall, rightWall) * 6;
+
           for (let c = 0; c < bw; c++) {
             const ch = colHeights[c];
             if (ch === 4) adj += 3.5;
@@ -893,7 +905,7 @@
       },
       holdMarginAdjust({ bestTspinLv, stackHeight, holes }) {
         const h = typeof holes === "number" ? holes : 0;
-        if (h === 0 && stackHeight <= 5) return -8;
+        if (h === 0 && stackHeight <= 5) return 8;
         if (bestTspinLv > 0 && (h > 0 || stackHeight >= 6)) return 30;
         return 0;
       }

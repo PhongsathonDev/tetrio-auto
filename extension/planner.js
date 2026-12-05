@@ -1085,6 +1085,139 @@
     return best;
   }
 
+  function pcBoxParityOk(board, boxH) {
+    const h = board.length;
+    const w = Math.min(10, board[0].length);
+    const topR = h - boxH;
+    const visited = new Uint8Array(40);
+    const stackR = new Int32Array(40);
+    const stackC = new Int32Array(40);
+    for (let r = 0; r < boxH; r++) {
+      for (let c = 0; c < w; c++) {
+        const idx = r * 10 + c;
+        if (visited[idx] || board[topR + r][c]) continue;
+        visited[idx] = 1;
+        let sp = 1;
+        stackR[0] = r;
+        stackC[0] = c;
+        let sz = 0;
+        while (sp > 0) {
+          sp--;
+          const cr = stackR[sp];
+          const cc = stackC[sp];
+          sz++;
+          if (cr > 0) {
+            const nidx = (cr - 1) * 10 + cc;
+            if (!visited[nidx] && !board[topR + cr - 1][cc]) {
+              visited[nidx] = 1;
+              stackR[sp] = cr - 1;
+              stackC[sp] = cc;
+              sp++;
+            }
+          }
+          if (cr + 1 < boxH) {
+            const nidx = (cr + 1) * 10 + cc;
+            if (!visited[nidx] && !board[topR + cr + 1][cc]) {
+              visited[nidx] = 1;
+              stackR[sp] = cr + 1;
+              stackC[sp] = cc;
+              sp++;
+            }
+          }
+          if (cc > 0) {
+            const nidx = cr * 10 + (cc - 1);
+            if (!visited[nidx] && !board[topR + cr][cc - 1]) {
+              visited[nidx] = 1;
+              stackR[sp] = cr;
+              stackC[sp] = cc - 1;
+              sp++;
+            }
+          }
+          if (cc + 1 < w) {
+            const nidx = cr * 10 + (cc + 1);
+            if (!visited[nidx] && !board[topR + cr][cc + 1]) {
+              visited[nidx] = 1;
+              stackR[sp] = cr;
+              stackC[sp] = cc + 1;
+              sp++;
+            }
+          }
+        }
+        if (sz % 4 !== 0) return false;
+      }
+    }
+    return true;
+  }
+
+  function pcDfs(game, board, boxH, idx, hold, queue, canHold, state) {
+    if (state.nodesLeft <= 0) return null;
+    state.nodesLeft--;
+    if (!pcBoxParityOk(board, boxH)) return null;
+    if (idx >= queue.length) return null;
+
+    const pCur = queue[idx];
+    const choices = [{ useHold: false, piece: pCur, nextIdx: idx + 1, nextHold: hold }];
+    if (canHold) {
+      if (hold && String(hold).toUpperCase() !== String(pCur).toUpperCase()) {
+        choices.push({ useHold: true, piece: hold, nextIdx: idx + 1, nextHold: pCur });
+      } else if (
+        !hold &&
+        idx + 1 < queue.length &&
+        String(queue[idx + 1]).toUpperCase() !== String(pCur).toUpperCase()
+      ) {
+        choices.push({ useHold: true, piece: queue[idx + 1], nextIdx: idx + 2, nextHold: pCur });
+      }
+    }
+
+    for (let ci = 0; ci < choices.length; ci++) {
+      const ch = choices[ci];
+      const cands = placements(game, board, ch.piece, 0, "allclear", true, {
+        combo: 0,
+        b2b: 0,
+        allowTSpin: true,
+        piecesPlaced: -1,
+        holdUpper: ""
+      });
+      cands.sort((a, b) => b.score1 - a.score1);
+      for (let i = 0; i < cands.length; i++) {
+        const c = cands[i];
+        const { stackHeight: nmh } = boardMetrics(c.nextBoard);
+        const lc = c.linesCleared || 0;
+        if (lc > 0 && nmh === 0) {
+          return { useHold: ch.useHold, cand: ch.useHold ? null : c };
+        }
+        if (lc >= boxH) continue;
+        const nextBoxH = boxH - lc;
+        if (nmh > nextBoxH) continue;
+        if (pcDfs(game, c.nextBoard, nextBoxH, ch.nextIdx, ch.nextHold, queue, true, state)) {
+          return { useHold: ch.useHold, cand: ch.useHold ? null : c };
+        }
+      }
+    }
+    return null;
+  }
+
+  function solvePC(game, board, curPiece, holdPiece, bag, canHoldNow) {
+    const { stackHeight, holes } = boardMetrics(board);
+    if (holes > 0 || stackHeight === 0 || stackHeight > 4) return null;
+    const boxH = stackHeight <= 2 ? 2 : 4;
+    const h = board.length;
+    const w = Math.min(10, board[0].length);
+    const topR = h - boxH;
+    let empty = 0;
+    for (let r = 0; r < boxH; r++) {
+      for (let c = 0; c < w; c++) {
+        if (!board[topR + r][c]) empty++;
+      }
+    }
+    if (empty === 0 || empty > 20 || empty % 4 !== 0) return null;
+    const queue = [curPiece];
+    if (bag && bag.length) {
+      for (let i = 0; i < Math.min(5, bag.length); i++) queue.push(bag[i]);
+    }
+    return pcDfs(game, board, boxH, 0, holdPiece || null, queue, canHoldNow, { nodesLeft: 1500 });
+  }
+
   core.planner = {
     fits,
     evalBoard,
@@ -1097,6 +1230,7 @@
     placements,
     findReachablePlacements,
     best1PlyScore,
-    choosePlacement
+    choosePlacement,
+    solvePC
   };
 })();
