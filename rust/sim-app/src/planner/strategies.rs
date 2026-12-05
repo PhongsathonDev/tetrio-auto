@@ -60,10 +60,11 @@ impl StrategyKind {
     }
 
     pub(super) fn is_well_col(self, c: usize, w: usize) -> bool {
-        matches!(
-            self,
-            Self::Tetris | Self::Hybrid | Self::Surge | Self::QuickPlay
-        ) && c == w - 1
+        match self {
+            Self::Tetris | Self::Hybrid | Self::Surge => c == w - 1,
+            Self::QuickPlay => c == if w >= 8 { 6 } else { w - 1 },
+            _ => false,
+        }
     }
 
     pub(super) fn scales(self) -> (f64, f64, f64) {
@@ -76,7 +77,7 @@ impl StrategyKind {
             Self::Surge => (0.92, 0.84, 1.0),
             Self::Stall => (1.18, 1.05, 1.0),
             Self::AllClear => (1.55, 1.15, 0.18),
-            Self::QuickPlay => (0.94, 0.86, 1.0),
+            Self::QuickPlay => (0.92, 0.84, 1.0),
         }
     }
 }
@@ -737,7 +738,7 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
 
 fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
     let w = args.board.w;
-    let wc = w - 1;
+    let wc = if w >= 8 { 6 } else { w - 1 };
     let placed_in_col = |col: usize| (args.placed_mask & (1u32 << col)) != 0;
     let ch = if args.prev_holes >= 0 {
         args.prev_holes
@@ -749,28 +750,37 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, tsd_slots, tsd_well_edge) = score_tsd_targets(args.board, args.holes, 2);
-    let is_clean_donate = tsd_slots > 0 && args.holes <= 2 && ch_h < 12;
-    let in_downstack = !is_clean_donate && (ch >= 3 || ch_h >= 12);
+    let (tsd_adj, tsd_slots, tsd_well_edge) = if args.max_h >= 16 {
+        (0.0, 0, false)
+    } else {
+        score_tsd_targets(args.board, args.holes, 2)
+    };
+    let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
+    let in_downstack = !(tsd_slots > 0 && args.holes <= 2 && ch_h < 13) && (ch >= 3 || ch_h >= 13);
 
     let mut adj = 0.0;
 
     if in_downstack {
         if args.tspin == 2 && args.lc >= 2 {
-            adj += if args.lc == 3 { 130.0 } else { 108.0 } + if args.b2b > 0 { 18.0 } else { 0.0 };
+            adj += if args.lc == 3 { 142.0 } else { 128.0 } + f64::from(args.b2b.min(10)) * 5.0;
         } else if args.tspin == 2 && args.lc == 1 {
-            adj += 56.0 + if args.b2b > 0 { 12.0 } else { 0.0 };
+            adj += 68.0 + f64::from(args.b2b.min(8)) * 4.0;
         } else if args.tspin == 1 && args.lc >= 1 {
-            adj += 28.0;
+            adj += 52.0
+                + if args.b2b > 0 {
+                    f64::from(args.b2b.min(8)) * 4.0
+                } else {
+                    0.0
+                };
         } else if args.lc == 4 {
-            adj += 78.0 + if args.b2b > 0 { 18.0 } else { 0.0 };
-        } else if args.lc > 0 && args.b2b >= 4 {
-            adj += 42.0 + f64::from(args.b2b.min(6)) * 5.0;
+            adj += 92.0 + f64::from(args.b2b.min(10)) * 5.0;
+        } else if args.lc > 0 && args.b2b >= 5 {
+            adj += 48.0 + f64::from(args.b2b.min(10)) * 4.0;
         }
 
-        adj += f64::from(args.lc) * if ch_h >= 13 { 24.0 } else { 16.0 };
+        adj += f64::from(args.lc) * if ch_h >= 14 { 24.0 } else { 16.0 };
         if args.lc > 0 && args.combo >= 1 {
-            adj += 18.0 + f64::from(args.combo.min(10)) * 13.0;
+            adj += f64::from(args.combo.min(6)) * 8.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
@@ -782,46 +792,44 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.covered_blocks > 0 {
             adj -= f64::from(args.covered_blocks) * 1.5;
         }
-        if ch_h < 13 && tsd_slots > 0 && args.holes <= ch + 1 {
+        if ch_h < 14 && tsd_slots > 0 && args.holes <= ch + 1 {
             adj += tsd_adj * 0.65;
         }
         return adj;
     }
 
-    let b2b_boost = f64::from(args.b2b.min(6)) * 5.0;
-    let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
+    let b2b_boost = f64::from(args.b2b.min(12)) * 6.0;
     if args.tspin == 2 && args.lc >= 2 {
-        adj += if args.lc == 3 { 148.0 } else { 124.0 } + b2b_boost;
+        adj += if args.lc == 3 { 172.0 } else { 152.0 } + b2b_boost;
     } else if args.tspin == 2 && args.lc == 1 {
-        adj += 44.0 + f64::from(args.b2b.min(4)) * 4.0;
+        adj += 72.0 + f64::from(args.b2b.min(8)) * 5.0;
     } else if args.tspin == 1 && args.lc >= 1 {
-        adj += 22.0;
+        adj += 58.0 + f64::from(args.b2b.min(8)) * 5.0;
     } else if args.lc == 4 {
-        adj += 96.0 + b2b_boost;
-    } else if args.lc > 0 && args.b2b >= 4 && (ch_h >= 9 || args.holes >= 1) {
-        adj += 38.0 + f64::from(args.b2b.min(6)) * 5.0;
-    } else if args.lc > 0 && args.combo >= 1 {
-        let b2b_break_cost = if args.b2b >= 2 && args.combo < 2 {
-            24.0 + f64::from(args.b2b) * 5.0
-        } else {
-            0.0
-        };
-        adj += 20.0 + f64::from(args.combo.min(10)) * 12.0 - b2b_break_cost;
-    } else if args.lc >= 2 && args.b2b == 0 && ch_h >= 5 {
-        adj += 14.0 + f64::from(args.lc) * 4.0;
-    } else if args.lc > 0 && args.holes <= 1 && args.max_h < 11 && args.b2b > 0 {
-        adj -= 55.0 + f64::from(args.b2b.min(5)) * 8.0;
-    }
-
-    if args.lc > 0 && args.combo >= 1 && is_b2b_clear {
-        adj += 20.0 + f64::from(args.combo.min(10)) * 12.0;
+        adj += 112.0 + b2b_boost;
+    } else if args.lc > 0 && !is_b2b_clear {
+        if args.b2b >= 6 && (ch_h >= 11 || args.holes >= 2) {
+            adj += 55.0 + f64::from(args.b2b.min(15)) * 5.0;
+        } else if args.b2b > 0 {
+            adj -= 85.0 + f64::from(args.b2b.min(10)) * 12.0;
+        } else if args.holes == 0 && args.max_h < 11 {
+            adj -= 16.0;
+        }
     }
 
     if args.col_heights[wc] == 0 {
-        adj += 18.0;
+        adj += 16.0;
     }
     if placed_in_col(wc) && tsd_slots == 0 && args.lc < 4 && args.tspin == 0 {
-        adj -= if args.holes == 0 { 22.0 } else { 12.0 };
+        adj -= if args.holes == 0 { 24.0 } else { 12.0 };
+    }
+    if w >= 8 && args.holes == 0 && args.max_h >= 3 {
+        let right_min = args.col_heights[7]
+            .min(args.col_heights[8])
+            .min(args.col_heights[9]);
+        if right_min >= 2 {
+            adj += 6.0;
+        }
     }
 
     adj += tsd_adj;
@@ -830,7 +838,7 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
             adj += 14.0;
         }
         if args.hold_upper == "T" {
-            adj += 22.0;
+            adj += 24.0;
         }
     }
     adj
@@ -1134,21 +1142,21 @@ pub fn hold_margin_adjust(
         }
         StrategyKind::QuickPlay => {
             if best_tspin_lv > 0 {
-                40.0
-            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2 {
-                -18.0
+                44.0
+            } else if (b2b > 0 && alt_tspin_lv >= 1 && alt_lines_cleared >= 1)
+                || (hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2)
+            {
+                -22.0
             } else if hold_upper == "I" && alt_lines_cleared == 4 {
-                -14.0
-            } else if b2b >= 4 && alt_lines_cleared >= 2 {
-                -12.0
-            } else if holes >= 2 || stack_height >= 10 {
-                if hold_upper == "T" { 10.0 } else { 0.0 }
+                -18.0
+            } else if holes >= 3 || stack_height >= 13 {
+                if hold_upper == "T" { 12.0 } else { 0.0 }
             } else if hold_upper == "T" {
-                26.0
+                28.0
             } else if piece_upper == "T" {
-                if hold_upper.is_empty() { -26.0 } else { -16.0 }
+                if hold_upper.is_empty() { -28.0 } else { -18.0 }
             } else if hold_upper == "I" {
-                18.0
+                20.0
             } else {
                 0.0
             }

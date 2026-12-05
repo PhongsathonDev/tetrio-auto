@@ -1013,8 +1013,8 @@
     quickplay: {
       label: "Zenith Tempo (Quick Play)",
       allowTSpin: true,
-      isWellCol: (c, w) => c === w - 1,
-      weightScale: { holes: 0.94, wells: 0.86 },
+      isWellCol: (c, w) => c === (w >= 8 ? 6 : w - 1),
+      weightScale: { holes: 0.92, wells: 0.84 },
       scoreAdjust({
         board,
         w,
@@ -1032,7 +1032,8 @@
         prevHoles,
         prevStackHeight
       }) {
-        const wellCol = w - 1;
+        // 6-3 stacking (well at col 6 = 7th column) + Strict B2B-Lock (TSD/Mini/Quad + Surge).
+        const wellCol = w >= 8 ? 6 : w - 1;
         const curHoles = prevHoles >= 0 ? prevHoles : holes;
         const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
         const tsd =
@@ -1040,92 +1041,90 @@
             ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
             : scoreTSDTargets(board, w, h, holes, true, 2);
 
-        const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 12;
-        const inDownstack = !isCleanDonate && (curHoles >= 3 || curHeight >= 12);
+        const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
+        const inDownstack =
+          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 13) &&
+          (curHoles >= 3 || curHeight >= 13);
 
         let adj = 0;
 
         if (inDownstack) {
           if (tspin === 2 && linesCleared >= 2) {
-            adj += (linesCleared === 3 ? 130 : 108) + (b2b > 0 ? 18 : 0);
+            adj += (linesCleared === 3 ? 142 : 128) + Math.min(10, b2b) * 5;
           } else if (tspin === 2 && linesCleared === 1) {
-            adj += 56 + (b2b > 0 ? 12 : 0);
+            adj += 68 + Math.min(8, b2b) * 4;
           } else if (tspin === 1 && linesCleared >= 1) {
-            adj += 28;
+            adj += 52 + (b2b > 0 ? Math.min(8, b2b) * 4 : 0);
           } else if (linesCleared === 4) {
-            adj += 78 + (b2b > 0 ? 18 : 0);
-          } else if (linesCleared > 0 && b2b >= 4) {
-            // Opportunistic Surge cash-out while downstacking.
-            adj += 42 + Math.min(6, b2b) * 5;
+            adj += 92 + Math.min(10, b2b) * 5;
+          } else if (linesCleared > 0 && b2b >= 5) {
+            adj += 48 + Math.min(10, b2b) * 4;
           }
 
-          adj += linesCleared * (curHeight >= 13 ? 24 : 16);
+          adj += linesCleared * (curHeight >= 14 ? 24 : 16);
           if (linesCleared > 0 && combo >= 1) {
-            adj += 18 + Math.min(10, combo) * 13;
+            adj += Math.min(6, combo) * 8;
           }
           if (prevHoles >= 0) {
             if (holes < curHoles) adj += (curHoles - holes) * 24;
             else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 20;
           }
           if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
-          if (curHeight < 13 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+          if (curHeight < 14 && tsd.tSlots > 0 && holes <= curHoles + 1) {
             adj += tsd.adj * 0.65;
           }
           return adj;
         }
 
-        // Tempo offense: protect B2B into Surge (B2B>=4) with Quad + TSD, and chain deep combos.
-        const b2bBoost = Math.min(6, b2b) * 5;
-        const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
+        const b2bBoost = Math.min(12, b2b) * 6;
         if (tspin === 2 && linesCleared >= 2) {
-          adj += (linesCleared === 3 ? 148 : 124) + b2bBoost;
+          adj += (linesCleared === 3 ? 172 : 152) + b2bBoost;
         } else if (tspin === 2 && linesCleared === 1) {
-          adj += 44 + Math.min(4, b2b) * 4;
+          adj += 72 + Math.min(8, b2b) * 5;
         } else if (tspin === 1 && linesCleared >= 1) {
-          adj += 22;
+          // T-Spin Mini / TSS keeps B2B & Surge chain alive just like top Zenith players.
+          adj += 58 + Math.min(8, b2b) * 5;
         } else if (linesCleared === 4) {
-          adj += 96 + b2bBoost;
-        } else if (linesCleared > 0 && b2b >= 4 && (curHeight >= 9 || holes >= 1)) {
-          adj += 38 + Math.min(6, b2b) * 5;
-        } else if (linesCleared > 0 && combo >= 1) {
-          // Active combo: keep chaining; only slightly discourage breaking high B2B (<4) at low combo.
-          const b2bBreakCost = b2b >= 2 && combo < 2 ? 24 + b2b * 5 : 0;
-          adj += 20 + Math.min(10, combo) * 12 - b2bBreakCost;
-        } else if (linesCleared >= 2 && b2b === 0 && curHeight >= 5) {
-          // Start a combo chain cleanly when not in an active B2B.
-          adj += 14 + linesCleared * 4;
-        } else if (linesCleared > 0 && holes <= 1 && maxHeight < 11) {
-          if (b2b > 0) adj -= 55 + Math.min(5, b2b) * 8;
+          adj += 112 + b2bBoost;
+        } else if (linesCleared > 0 && !isB2bClear) {
+          if (b2b >= 6 && (curHeight >= 11 || holes >= 2)) {
+            adj += 55 + Math.min(15, b2b) * 5;
+          } else if (b2b > 0) {
+            // Fiercely protect active B2B chain against accidental normal line clears.
+            adj -= 85 + Math.min(10, b2b) * 12;
+          } else if (holes === 0 && maxHeight < 11) {
+            adj -= 16;
+          }
         }
 
-        if (linesCleared > 0 && combo >= 1 && isB2bClear) {
-          adj += 20 + Math.min(10, combo) * 12;
-        }
-
-        if (colHeights[wellCol] === 0) adj += 18;
+        // Encourage 6-3 balance (right 3 cols built alongside left 6 cols) and clean col-7 well.
+        if (colHeights[wellCol] === 0) adj += 16;
         if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
-          adj -= holes === 0 ? 22 : 12;
+          adj -= holes === 0 ? 24 : 12;
+        }
+        if (w >= 8 && holes === 0 && maxHeight >= 3) {
+          const rightMin = Math.min(colHeights[7], colHeights[8], colHeights[9]);
+          if (rightMin >= 2) adj += 6;
         }
 
         adj += tsd.adj;
         if (tsd.tSlots > 0 && holes <= 2) {
           if (tsd.wellEdgeSlot) adj += 14;
-          if (holdUpper === "T") adj += 22;
+          if (holdUpper === "T") adj += 24;
         }
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes, b2b, combo }) {
-        if (bestTspinLv > 0) return 40;
-        if (combo >= 1 && altLinesCleared > 0) return -18 - Math.min(4, combo) * 3;
-        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
-        if (holdUpper === "I" && altLinesCleared === 4) return -14;
-        if (b2b >= 4 && altLinesCleared >= 2) return -12;
-        if ((typeof holes === "number" && holes >= 2) || stackHeight >= 10) {
-          return holdUpper === "T" ? 10 : 0;
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes, b2b }) {
+        if (bestTspinLv > 0) return 44;
+        if (b2b > 0 && altTspinLv >= 1 && altLinesCleared >= 1) return -22;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -22;
+        if (holdUpper === "I" && altLinesCleared === 4) return -18;
+        if ((typeof holes === "number" && holes >= 3) || stackHeight >= 13) {
+          return holdUpper === "T" ? 12 : 0;
         }
-        if (holdUpper === "T") return 26;
-        if (pieceUpper === "T") return !holdUpper ? -26 : -16;
-        if (holdUpper === "I") return 18;
+        if (holdUpper === "T") return 28;
+        if (pieceUpper === "T") return !holdUpper ? -28 : -18;
+        if (holdUpper === "I") return 20;
         return 0;
       }
     }
