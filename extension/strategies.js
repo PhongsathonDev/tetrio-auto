@@ -1018,6 +1018,7 @@
       scoreAdjust({
         board,
         w,
+        h,
         linesCleared,
         holes,
         coveredBlocks,
@@ -1034,7 +1035,10 @@
         const wellCol = w - 1;
         const curHoles = prevHoles >= 0 ? prevHoles : holes;
         const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
-        const tsd = scoreTsdTargets(board, holes, 2);
+        const tsd =
+          maxHeight >= 16
+            ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
+            : scoreTSDTargets(board, w, h, holes, true, 2);
 
         const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 10;
         const inDownstack = !isCleanDonate && (curHoles >= 2 || curHeight >= 10);
