@@ -826,11 +826,19 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
         adj -= if args.holes == 0 { 24.0 } else { 12.0 };
     }
     if w >= 8 && args.holes == 0 && args.max_h >= 3 {
+        let left_max = args.col_heights[0..6].iter().copied().max().unwrap_or(0);
         let right_min = args.col_heights[7]
             .min(args.col_heights[8])
             .min(args.col_heights[9]);
+        let right_max = args.col_heights[7]
+            .max(args.col_heights[8])
+            .max(args.col_heights[9]);
         if right_min >= 2 {
             adj += 6.0;
+        }
+        let diff = (left_max - right_max).abs();
+        if diff >= 4 {
+            adj -= f64::from(diff - 3) * 3.5;
         }
     }
 

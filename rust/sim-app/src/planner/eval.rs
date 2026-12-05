@@ -233,9 +233,13 @@ pub(super) fn eval_board_inner(
 
     if ctx.pending_garbage > 0 {
         let pg = ctx.pending_garbage;
+        let is_b2b_clear = lc == 4 || (ctx.tspin > 0 && lc > 0);
+        let in_real_danger = ctx.prev_stack_h >= 14;
         if lc > 0 {
-            let stack_pressure = if ctx.prev_stack_h >= 11 { 3.5 } else { 2.2 };
-            score += f64::from(pg.min(8)) * stack_pressure;
+            if ctx.b2b == 0 || is_b2b_clear || in_real_danger {
+                let stack_pressure = if ctx.prev_stack_h >= 12 { 3.5 } else { 2.2 };
+                score += f64::from(pg.min(8)) * stack_pressure;
+            }
             let base_atk = if ctx.tspin == 2 {
                 match lc {
                     3 => 6,
@@ -263,14 +267,14 @@ pub(super) fn eval_board_inner(
                 && ctx.b2b >= 4
                 && lc < 4
                 && ctx.tspin == 0
-                && (ctx.prev_stack_h >= 9 || pg >= 8)
+                && (ctx.prev_stack_h >= 12 || pg >= 8)
             {
                 score += 30.0 + f64::from(ctx.b2b.min(6)) * 4.0;
             }
         } else if pg >= 3 {
             let eff_h = max_h + pg.min(8);
-            if eff_h >= 15 {
-                let pen = (f64::from(eff_h - 14) * 9.0 + f64::from(pg.min(8)) * 2.5).min(60.0);
+            if eff_h >= 18 {
+                let pen = (f64::from(eff_h - 17) * 11.0 + f64::from(pg.min(8)) * 2.5).min(60.0);
                 score -= pen;
             }
         }

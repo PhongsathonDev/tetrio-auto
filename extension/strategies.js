@@ -1106,8 +1106,18 @@
           adj -= holes === 0 ? 24 : 12;
         }
         if (w >= 8 && holes === 0 && maxHeight >= 3) {
+          const leftMax = Math.max(
+            colHeights[0],
+            colHeights[1],
+            colHeights[2],
+            colHeights[3],
+            colHeights[4],
+            colHeights[5]
+          );
           const rightMin = Math.min(colHeights[7], colHeights[8], colHeights[9]);
+          const rightMax = Math.max(colHeights[7], colHeights[8], colHeights[9]);
           if (rightMin >= 2) adj += 6;
+          if (Math.abs(leftMax - rightMax) >= 4) adj -= (Math.abs(leftMax - rightMax) - 3) * 3.5;
         }
 
         adj += tsd.adj;

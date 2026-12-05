@@ -187,10 +187,15 @@
     }
 
     if (pendingGarbage > 0) {
+      const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
+      const inRealDanger = prevStackHeight >= 14;
       if (linesCleared > 0) {
         // Clearing any line delays garbage flush in TETR.IO and cancels 1:1 with attack.
-        const stackPressure = prevStackHeight >= 11 ? 3.5 : 2.2;
-        score += Math.min(pendingGarbage, 8) * stackPressure;
+        // When B2B is active and stack is still safe (<14), don't bait B2B-breaking Singles.
+        if (b2b === 0 || isB2bClear || inRealDanger) {
+          const stackPressure = prevStackHeight >= 12 ? 3.5 : 2.2;
+          score += Math.min(pendingGarbage, 8) * stackPressure;
+        }
         const estAtk =
           (tspin === 2
             ? linesCleared === 3
@@ -211,14 +216,14 @@
           b2b >= 4 &&
           linesCleared < 4 &&
           tspin === 0 &&
-          (prevStackHeight >= 9 || pendingGarbage >= 8)
+          (prevStackHeight >= 12 || pendingGarbage >= 8)
         ) {
           score += 30 + Math.min(6, b2b) * 4;
         }
       } else if (pendingGarbage >= 3) {
         const effHeight = maxHeight + Math.min(8, pendingGarbage);
-        if (effHeight >= 15) {
-          score -= Math.min(60, (effHeight - 14) * 9 + Math.min(8, pendingGarbage) * 2.5);
+        if (effHeight >= 18) {
+          score -= Math.min(60, (effHeight - 17) * 11 + Math.min(8, pendingGarbage) * 2.5);
         }
       }
     }
