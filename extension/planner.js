@@ -564,7 +564,7 @@
       return (y * X_SPAN + xi) * R_SPAN + (r & 3);
     };
 
-    const record = (r, x, y, tspinLv, path) => {
+    const record = (r, x, y, tspinLv, path, rotCount) => {
       const cells = cellsRot[r];
       const cellKey = cells
         .map(([cx, cy]) => `${x + cx},${y + cy}`)
@@ -586,6 +586,8 @@
             prevHoles: prevM.holes,
             prevStackHeight: prevM.stackHeight
           });
+        const bfsPenalty = Math.max(0, rotCount - 2) * 0.35 + steps * 0.04;
+        const adjScore = res.score - bfsPenalty;
         byCells.set(key, {
           r,
           x,
@@ -596,8 +598,8 @@
           tspinLv,
           holes: res.holes,
           linesCleared: res.linesCleared,
-          score1: res.score,
-          score: res.score,
+          score1: adjScore,
+          score: adjScore,
           nextBoard: res.nextBoard,
           path: path.slice()
         });
@@ -615,6 +617,9 @@
         floorSteps: 0,
         lowestY: startY,
         lastRot: false,
+        lastRotDir: 0,
+        lastKicked: false,
+        rotCount: 0,
         lastTest5_90: false,
         path: []
       });
@@ -622,6 +627,7 @@
 
     const maxFloorSteps = gctx.maxFloorSteps != null ? gctx.maxFloorSteps : 12;
     const maxPathLen = gctx.maxPathLen != null ? gctx.maxPathLen : 18;
+    const maxRots = gctx.maxRots != null ? gctx.maxRots : 3;
     const allowFloorTSpin = gctx.allowFloorTSpin !== false;
     const rots =
       pieceType === "O"
@@ -646,7 +652,7 @@
         allowFloorTSpin && isT && cur.lastRot && ly === cur.y && tCenters[cur.r]
           ? checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90)
           : 0;
-      record(cur.r, cur.x, ly, tspinLv, cur.path);
+      record(cur.r, cur.x, ly, tspinLv, cur.path, cur.rotCount);
 
       if (cur.path.length >= maxPathLen) continue;
       const onFloorNow = !fits(board, curCells, cur.x, cur.y + 1);
@@ -683,13 +689,19 @@
           floorSteps: nextFloorSteps,
           lowestY: nextLowest,
           lastRot: false,
+          lastRotDir: 0,
+          lastKicked: false,
+          rotCount: cur.rotCount,
           lastTest5_90: false,
           path: nextPath
         });
       }
 
+      if (cur.rotCount >= maxRots) continue;
+
       for (let i = 0; i < rots.length; i++) {
         const dr = rots[i][0];
+        if (cur.lastRot && !cur.lastKicked && (cur.lastRotDir + dr) % 4 === 0) continue;
         const stepKey = rots[i][1];
         const is90 = rots[i][2];
         const nr = (cur.r + dr) & 3;
@@ -709,6 +721,7 @@
           }
         }
         if (kickIdx < 0) continue;
+        const didKick = kicks[kickIdx][0] !== 0 || kicks[kickIdx][1] !== 0;
         const ny = dropBy(board, nCells, rx, ry, fallStep);
         const idx = stateIdx(rx, ny, nr);
         if (idx < 0 || visited[idx]) continue;
@@ -731,6 +744,9 @@
           floorSteps: nextFloorSteps,
           lowestY: nextLowest,
           lastRot: ny === ry,
+          lastRotDir: dr,
+          lastKicked: didKick,
+          rotCount: cur.rotCount + 1,
           lastTest5_90: is90 && kickIdx === 4,
           path: nextPath
         });

@@ -226,6 +226,7 @@ pub struct GravitySearchCtx {
     pub allow_180: bool,
     pub max_floor_steps: i32,
     pub max_path_len: usize,
+    pub max_rots: i32,
     pub allow_floor_tspin: bool,
 }
 
@@ -577,6 +578,9 @@ fn find_reachable_placements(
         floor_steps: i32,
         lowest_y: i32,
         last_rot: bool,
+        last_rot_dir: usize,
+        last_kicked: bool,
+        rot_count: i32,
         last_test5_90: bool,
         path: Vec<PlanStep>,
     }
@@ -593,12 +597,15 @@ fn find_reachable_placements(
             floor_steps: 0,
             lowest_y: start_y,
             last_rot: false,
+            last_rot_dir: 0,
+            last_kicked: false,
+            rot_count: 0,
             last_test5_90: false,
             path: Vec::new(),
         });
     }
 
-    let mut rec = |r: usize, x: i32, y: i32, tspin_lv: i32, path: &[PlanStep]| {
+    let mut rec = |r: usize, x: i32, y: i32, tspin_lv: i32, path: &[PlanStep], rot_count: i32| {
         let cells = &cells_rot[r];
         let key = pack_cells_key(x, y, cells, tspin_lv);
         let steps = path.len() as i32;
@@ -625,6 +632,8 @@ fn find_reachable_placements(
                 prev_stack_h: prev_m.0,
             };
             let res = eval_board_inner(board, cells, x, y, &ctx);
+            let bfs_penalty = ((rot_count - 2).max(0) as f64) * 0.35 + (steps as f64) * 0.04;
+            let adj_score = res.score - bfs_penalty;
             keys.push(key);
             list.push(PlacementCandidate {
                 r,
@@ -636,8 +645,8 @@ fn find_reachable_placements(
                 tspin_lv,
                 holes: res.holes,
                 lines_cleared: res.lines_cleared,
-                score1: res.score,
-                score: res.score,
+                score1: adj_score,
+                score: adj_score,
                 next_board: res.next_board,
                 path: Some(path.to_vec()),
             });
@@ -654,7 +663,7 @@ fn find_reachable_placements(
         } else {
             0
         };
-        rec(cur.r, cur.x, ly, tspin_lv, &cur.path);
+        rec(cur.r, cur.x, ly, tspin_lv, &cur.path, cur.rot_count);
 
         if cur.path.len() >= gctx.max_path_len {
             continue;
@@ -699,9 +708,16 @@ fn find_reachable_placements(
                 floor_steps: next_floor_steps,
                 lowest_y: next_lowest,
                 last_rot: false,
+                last_rot_dir: 0,
+                last_kicked: false,
+                rot_count: cur.rot_count,
                 last_test5_90: false,
                 path: next_path,
             });
+        }
+
+        if cur.rot_count >= gctx.max_rots {
+            continue;
         }
 
         // Rotations (CW, CCW, optional 180)
@@ -721,6 +737,9 @@ fn find_reachable_placements(
         };
 
         for &(dr, step, is_90) in rots {
+            if cur.last_rot && !cur.last_kicked && (cur.last_rot_dir + dr).is_multiple_of(4) {
+                continue;
+            }
             let nr = (cur.r + dr) % 4;
             let n_cells = &cells_rot[nr];
             let kicks = get_kick_table(piece, cur.r, nr);
@@ -735,6 +754,7 @@ fn find_reachable_placements(
             let Some((rx, ry, kick_idx)) = kicked else {
                 continue;
             };
+            let did_kick = kicks[kick_idx].0 != 0 || kicks[kick_idx].1 != 0;
             let ny = drop_by(board, n_cells, rx, ry, fall_step);
             let Some(idx) = state_idx(rx, ny, nr) else {
                 continue;
@@ -764,6 +784,9 @@ fn find_reachable_placements(
                 floor_steps: next_floor_steps,
                 lowest_y: next_lowest,
                 last_rot: ny == ry,
+                last_rot_dir: dr,
+                last_kicked: did_kick,
+                rot_count: cur.rot_count + 1,
                 last_test5_90: is_90 && kick_idx == 4,
                 path: next_path,
             });
@@ -813,6 +836,7 @@ fn best_1ply_score(
                 allow_180,
                 max_floor_steps: 10,
                 max_path_len: 16,
+                max_rots: 3,
                 allow_floor_tspin: allow_ts,
             },
         )

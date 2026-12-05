@@ -217,6 +217,7 @@
     lastYAt: 0,
     lastYSerial: -1,
     isReplan: false,
+    replanCount: 0,
     stallResets: 0,
     lastUI: 0,
     lastRetry: 0,
@@ -292,6 +293,7 @@
     bot.moveStreak = 0;
     bot.moveDir = 0;
     bot.isReplan = false;
+    bot.replanCount = 0;
     bot.stallResets = 0;
   }
 
@@ -557,9 +559,12 @@
           } else {
             bot.estGravity = 0.7 * bot.estGravity + 0.3 * sampleG;
           }
+          bot.lastY = piece.y;
+          bot.lastYAt = now;
+        } else if (bot.lastY == null || piece.y < bot.lastY - 0.001) {
+          bot.lastY = piece.y;
+          bot.lastYAt = now;
         }
-        bot.lastY = piece.y;
-        bot.lastYAt = now;
       } else {
         bot.lastY = piece.y;
         bot.lastYAt = now;
@@ -613,6 +618,7 @@
           releaseMoveKey(true);
           bot.plan = null;
           bot.isReplan = true;
+          bot.replanCount++;
           bot.stuck = 0;
           return;
         }
@@ -766,9 +772,12 @@
           ? piece.lockresets
           : 0;
       const allow180 = !!(S.setoptions && S.setoptions.allow180);
-      const maxFl = Math.max(2, Math.min(14 - lockResetsUsed, Math.round(3 + 9 * skill)));
-      const maxPl = Math.round(5 + 13 * skill);
-      const allowFloorTSpin = skill >= 0.45;
+      const maxFlBase = Math.max(2, Math.min(14 - lockResetsUsed, Math.round(3 + 9 * skill)));
+      const maxPlBase = Math.round(5 + 13 * skill);
+      const maxFl = bot.replanCount >= 3 ? Math.min(maxFlBase, 3) : maxFlBase;
+      const maxPl = bot.replanCount >= 3 ? Math.min(maxPlBase, 6) : maxPlBase;
+      const maxRots = bot.replanCount >= 3 ? 2 : 3;
+      const allowFloorTSpin = skill >= 0.45 && bot.replanCount < 3;
       const gravityCtx = useBfs
         ? {
             curX: piece.x,
@@ -778,6 +787,7 @@
             allow180,
             maxFloorSteps: maxFl,
             maxPathLen: maxPl,
+            maxRots,
             allowFloorTSpin
           }
         : null;
@@ -833,7 +843,7 @@
           settings.strategy,
           settings.lookahead,
           allowTucks && !useBfs,
-          isHuman,
+          isHuman && !bot.isReplan && curLk < 12,
           styleCfg,
           stackHeight,
           visibleH,
@@ -1069,6 +1079,7 @@
         if (!canApplyStep(game, S.board, piece.type, piece.r, piece.x, curY, stepKey)) {
           bot.plan = null;
           bot.isReplan = true;
+          bot.replanCount++;
           return;
         }
         // Use DAS slide if all remaining path steps are identical horizontal moves to wallX / wallX - dir.
@@ -1114,7 +1125,15 @@
               : typeof piece.lockresets === "number"
               ? piece.lockresets
               : 0;
-          if (!strictNet && curLk >= 24 && bot.stallResets < 3 && lockResetsUsed < 12) {
+          const isMoveStep = stepKey === "moveLeft" || stepKey === "moveRight";
+          if (
+            !strictNet &&
+            isMoveStep &&
+            path.length - bot.plan.pathIdx >= 2 &&
+            curLk >= 24 &&
+            bot.stallResets < 1 &&
+            lockResetsUsed < 10
+          ) {
             for (const stallKey of ["rotateCW", "rotateCCW"]) {
               if (
                 canPressHumanKey(game, stallKey, now) &&
@@ -1125,6 +1144,7 @@
                 bot.stallResets++;
                 bot.plan = null;
                 bot.isReplan = true;
+                bot.replanCount++;
                 bot.nextAt = now + stepDelay(0.65, 16);
                 return;
               }
@@ -1159,6 +1179,7 @@
       if (piece.x !== bot.plan.x || piece.r !== bot.plan.r) {
         bot.plan = null;
         bot.isReplan = true;
+        bot.replanCount++;
         return;
       }
     }

@@ -139,6 +139,7 @@ pub struct BotPlayer {
     last_y_at: f64,
     last_y_serial: i32,
     is_replan: bool,
+    replan_count: i32,
     pub next_loop_at: f64,
 }
 
@@ -175,6 +176,7 @@ impl BotPlayer {
             last_y_at: 0.0,
             last_y_serial: -1,
             is_replan: false,
+            replan_count: 0,
             next_loop_at: 8.0,
         }
     }
@@ -332,6 +334,7 @@ impl BotPlayer {
         self.move_streak = 0;
         self.move_dir = 0;
         self.is_replan = false;
+        self.replan_count = 0;
     }
 
     fn record_send_time(&mut self, eng: &TetrioSimEngine) {
@@ -464,20 +467,25 @@ impl BotPlayer {
                 self.est_gravity = self.est_gravity.max(20.0);
             }
         } else if !self.soft_drop_held && piece.locking == 0 {
-            if let Some(py) = self.last_y
-                && piece.y > py + 0.001
-                && now_ms > self.last_y_at
-            {
-                let dt_frames = (now_ms - self.last_y_at) / (1000.0 / 60.0);
-                let sample_g = (piece.y - py) / dt_frames.max(0.1);
-                if sample_g > self.est_gravity {
-                    self.est_gravity = 0.25 * self.est_gravity + 0.75 * sample_g;
-                } else {
-                    self.est_gravity = 0.7 * self.est_gravity + 0.3 * sample_g;
+            if let Some(py) = self.last_y {
+                if piece.y > py + 0.001 && now_ms > self.last_y_at {
+                    let dt_frames = (now_ms - self.last_y_at) / (1000.0 / 60.0);
+                    let sample_g = (piece.y - py) / dt_frames.max(0.1);
+                    if sample_g > self.est_gravity {
+                        self.est_gravity = 0.25 * self.est_gravity + 0.75 * sample_g;
+                    } else {
+                        self.est_gravity = 0.7 * self.est_gravity + 0.3 * sample_g;
+                    }
+                    self.last_y = Some(piece.y);
+                    self.last_y_at = now_ms;
+                } else if piece.y < py - 0.001 {
+                    self.last_y = Some(piece.y);
+                    self.last_y_at = now_ms;
                 }
+            } else {
+                self.last_y = Some(piece.y);
+                self.last_y_at = now_ms;
             }
-            self.last_y = Some(piece.y);
-            self.last_y_at = now_ms;
         } else {
             self.last_y = Some(piece.y);
             self.last_y_at = now_ms;
@@ -592,6 +600,7 @@ impl BotPlayer {
                     self.release_soft_drop(eng);
                     self.plan = None;
                     self.is_replan = true;
+                    self.replan_count += 1;
                     self.stuck = 0;
                     return;
                 }
@@ -699,10 +708,21 @@ impl BotPlayer {
             }
 
             let gctx = if use_bfs {
-                let max_fl = ((3.0 + 9.0 * skill).round() as i32)
+                let max_fl_base = ((3.0 + 9.0 * skill).round() as i32)
                     .min(14 - piece.lock_resets)
                     .max(2);
-                let max_pl = (5.0 + 13.0 * skill).round() as usize;
+                let max_pl_base = (5.0 + 13.0 * skill).round() as usize;
+                let max_fl = if self.replan_count >= 3 {
+                    max_fl_base.min(3)
+                } else {
+                    max_fl_base
+                };
+                let max_pl = if self.replan_count >= 3 {
+                    max_pl_base.min(6)
+                } else {
+                    max_pl_base
+                };
+                let max_rots = if self.replan_count >= 3 { 2 } else { 3 };
                 Some(GravitySearchCtx {
                     cur_x: piece.x,
                     cur_y: search_y,
@@ -711,7 +731,8 @@ impl BotPlayer {
                     allow_180: eng.allow180,
                     max_floor_steps: max_fl,
                     max_path_len: max_pl,
-                    allow_floor_tspin: skill >= 0.45,
+                    max_rots,
+                    allow_floor_tspin: skill >= 0.45 && self.replan_count < 3,
                 })
             } else {
                 None
@@ -756,7 +777,7 @@ impl BotPlayer {
                     self.cfg.lookahead,
                     allow_tucks && !use_bfs,
                     allow_tspin,
-                    is_human,
+                    is_human && !self.is_replan && piece.locking < 12,
                     &style_cfg,
                     stack_height,
                     visible_h,
@@ -818,6 +839,7 @@ impl BotPlayer {
                             allow_180: eng.allow180,
                             max_floor_steps: (3.0 + 9.0 * skill).round() as i32,
                             max_path_len: (5.0 + 13.0 * skill).round() as usize,
+                            max_rots: 3,
                             allow_floor_tspin: skill >= 0.45,
                         })
                     } else {
@@ -1006,6 +1028,7 @@ impl BotPlayer {
                 // Path blocked by faster drop: replan immediately from current position!
                 self.plan = None;
                 self.is_replan = true;
+                self.replan_count += 1;
                 return;
             }
             let key = Self::step_to_key(step);
@@ -1054,6 +1077,7 @@ impl BotPlayer {
             // Path finished: verify we actually reached target (x, r); if not, replan!
             self.plan = None;
             self.is_replan = true;
+            self.replan_count += 1;
             return;
         }
 
