@@ -353,7 +353,7 @@
 
   function findDasTarget(game, board, type, r, fromX, targetX, pyCeil, estGravity = 0.02) {
     const dx = targetX - fromX;
-    if (Math.abs(dx) < 3) return null;
+    if (Math.abs(dx) < 2) return null;
     const cells = getPieceCells(game, type, r);
     if (!cells) return null;
     const w = board && board[0] ? board[0].length : 10;
@@ -367,7 +367,7 @@
     const maxX = w - 1 - maxOx;
     const dir = dx > 0 ? 1 : -1;
     const wallX = dir < 0 ? minX : maxX;
-    if (targetX !== wallX && targetX !== wallX - dir) return null;
+    if (targetX !== wallX && (Math.abs(dx) < 3 || targetX !== wallX - dir)) return null;
     if (estGravity >= 4.0) {
       let simY = pyCeil;
       for (let tx = fromX; ; tx += dir) {
@@ -676,7 +676,7 @@
       if (piece.x === bot.moveHeldWallX) {
         if (isHuman && (piece.locking || 0) === 0) {
           if (bot.moveHeldReleaseAt === 0) {
-            bot.moveHeldReleaseAt = now + bellRandom(22, 62);
+            bot.moveHeldReleaseAt = now + bellRandom(12, 34);
             return;
           }
           if (now < bot.moveHeldReleaseAt) return;
@@ -1124,7 +1124,7 @@
           bot.plan.useDas &&
           (isHuman || strictNet) &&
           (stepKey === "moveLeft" || stepKey === "moveRight") &&
-          path.length - bot.plan.pathIdx >= 3 &&
+          path.length - bot.plan.pathIdx >= 2 &&
           piece.r === bot.plan.r
         ) {
           let allSame = true;

@@ -233,7 +233,8 @@ impl BotPlayer {
         py_ceil: i32,
         est_gravity: f64,
     ) -> Option<(Key, i32)> {
-        if (target_x - from_x).abs() < 3 {
+        let dx = target_x - from_x;
+        if dx.abs() < 2 {
             return None;
         }
         let cells = piece.cells(r);
@@ -242,9 +243,9 @@ impl BotPlayer {
         let max_ox = cells.iter().map(|c| c.0).max().unwrap_or(0);
         let min_x = -min_ox;
         let max_x = w - 1 - max_ox;
-        let dir = if target_x > from_x { 1 } else { -1 };
+        let dir = if dx > 0 { 1 } else { -1 };
         let wall_x = if dir < 0 { min_x } else { max_x };
-        if target_x != wall_x && target_x != wall_x - dir {
+        if target_x != wall_x && (dx.abs() < 3 || target_x != wall_x - dir) {
             return None;
         }
         if est_gravity >= 4.0 {
@@ -517,7 +518,7 @@ impl BotPlayer {
             if piece.x == self.move_held_wall_x {
                 if is_human && piece.locking == 0 {
                     if self.move_held_release_at == 0.0 {
-                        self.move_held_release_at = now_ms + self.bell_random(22.0, 62.0);
+                        self.move_held_release_at = now_ms + self.bell_random(12.0, 34.0);
                         return;
                     }
                     if now_ms < self.move_held_release_at {

@@ -750,59 +750,60 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
         args.max_h
     };
     let (tsd_adj, tsd_slots, tsd_well_edge) = score_tsd_targets(args.board, args.holes, 2);
-    let is_clean_donate = tsd_slots > 0 && args.holes <= 2 && ch_h < 10;
-    let in_downstack = !is_clean_donate && (ch >= 2 || ch_h >= 10);
+    let is_clean_donate = tsd_slots > 0 && args.holes <= 2 && ch_h < 12;
+    let in_downstack = !is_clean_donate && (ch >= 3 || ch_h >= 12);
 
     let mut adj = 0.0;
 
     if in_downstack {
         if args.tspin == 2 && args.lc >= 2 {
-            adj += if args.lc == 3 { 124.0 } else { 102.0 } + if args.b2b > 0 { 16.0 } else { 0.0 };
+            adj += if args.lc == 3 { 130.0 } else { 108.0 } + if args.b2b > 0 { 18.0 } else { 0.0 };
         } else if args.tspin == 2 && args.lc == 1 {
-            adj += 52.0 + if args.b2b > 0 { 10.0 } else { 0.0 };
+            adj += 56.0 + if args.b2b > 0 { 12.0 } else { 0.0 };
         } else if args.tspin == 1 && args.lc >= 1 {
-            adj += 26.0;
+            adj += 28.0;
         } else if args.lc == 4 {
-            adj += 68.0 + if args.b2b > 0 { 16.0 } else { 0.0 };
+            adj += 78.0 + if args.b2b > 0 { 18.0 } else { 0.0 };
         } else if args.lc > 0 && args.b2b >= 4 {
-            adj += 34.0 + f64::from(args.b2b.min(5)) * 4.0;
+            adj += 42.0 + f64::from(args.b2b.min(6)) * 5.0;
         }
 
-        adj += f64::from(args.lc) * if ch_h >= 12 { 24.0 } else { 16.0 };
+        adj += f64::from(args.lc) * if ch_h >= 13 { 24.0 } else { 16.0 };
         if args.lc > 0 && args.combo >= 1 {
-            adj += f64::from(args.combo.min(7)) * 9.5;
+            adj += f64::from(args.combo.min(7)) * 10.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
-                adj += f64::from(ch - args.holes) * 22.0;
+                adj += f64::from(ch - args.holes) * 24.0;
             } else if args.holes > ch && tsd_slots == 0 {
-                adj -= f64::from(args.holes - ch) * 19.0;
+                adj -= f64::from(args.holes - ch) * 20.0;
             }
         }
         if args.covered_blocks > 0 {
             adj -= f64::from(args.covered_blocks) * 1.5;
         }
-        if ch_h < 12 && tsd_slots > 0 && args.holes <= ch + 1 {
+        if ch_h < 13 && tsd_slots > 0 && args.holes <= ch + 1 {
             adj += tsd_adj * 0.65;
         }
         return adj;
     }
 
+    let b2b_boost = f64::from(args.b2b.min(6)) * 5.0;
     if args.tspin == 2 && args.lc >= 2 {
-        adj += if args.lc == 3 { 138.0 } else { 118.0 } + if args.b2b > 0 { 20.0 } else { 0.0 };
+        adj += if args.lc == 3 { 148.0 } else { 124.0 } + b2b_boost;
     } else if args.tspin == 2 && args.lc == 1 {
-        adj += 40.0 + if args.b2b > 0 { 10.0 } else { 0.0 };
+        adj += 44.0 + f64::from(args.b2b.min(4)) * 4.0;
     } else if args.tspin == 1 && args.lc >= 1 {
-        adj += 20.0;
+        adj += 22.0;
     } else if args.lc == 4 {
-        adj += 80.0 + if args.b2b > 0 { 18.0 } else { 0.0 };
-    } else if args.lc > 0 && args.b2b >= 4 && (ch_h >= 8 || args.holes > 0) {
-        adj += 28.0 + f64::from(args.b2b.min(5)) * 4.0;
-    } else if args.lc > 0 && args.holes == 0 && args.max_h < 9 {
-        adj -= if args.b2b > 0 && args.b2b < 4 {
-            16.0
+        adj += 96.0 + b2b_boost;
+    } else if args.lc > 0 && args.b2b >= 4 && (ch_h >= 9 || args.holes >= 1) {
+        adj += 38.0 + f64::from(args.b2b.min(6)) * 5.0;
+    } else if args.lc > 0 && args.holes <= 1 && args.max_h < 11 {
+        adj -= if args.b2b > 0 {
+            55.0 + f64::from(args.b2b.min(5)) * 8.0
         } else {
-            10.0
+            14.0
         };
     }
 
@@ -811,19 +812,19 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
     }
 
     if args.col_heights[wc] == 0 {
-        adj += 14.0;
+        adj += 18.0;
     }
     if placed_in_col(wc) && tsd_slots == 0 && args.lc < 4 && args.tspin == 0 {
-        adj -= if args.holes == 0 { 18.0 } else { 10.0 };
+        adj -= if args.holes == 0 { 22.0 } else { 12.0 };
     }
 
     adj += tsd_adj;
     if tsd_slots > 0 && args.holes <= 2 {
         if tsd_well_edge {
-            adj += 12.0;
+            adj += 14.0;
         }
         if args.hold_upper == "T" {
-            adj += 20.0;
+            adj += 22.0;
         }
     }
     adj

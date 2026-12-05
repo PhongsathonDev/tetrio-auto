@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TETR.IO Auto",
-  "version": "1.15.1",
+  "version": "1.15.2",
   "description": "Auto-play bot for TETR.IO.",
   "content_scripts": [
     {

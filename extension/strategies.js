@@ -1040,68 +1040,69 @@
             ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
             : scoreTSDTargets(board, w, h, holes, true, 2);
 
-        const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 10;
-        const inDownstack = !isCleanDonate && (curHoles >= 2 || curHeight >= 10);
+        const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 12;
+        const inDownstack = !isCleanDonate && (curHoles >= 3 || curHeight >= 12);
 
         let adj = 0;
 
         if (inDownstack) {
           if (tspin === 2 && linesCleared >= 2) {
-            adj += (linesCleared === 3 ? 124 : 102) + (b2b > 0 ? 16 : 0);
+            adj += (linesCleared === 3 ? 130 : 108) + (b2b > 0 ? 18 : 0);
           } else if (tspin === 2 && linesCleared === 1) {
-            adj += 52 + (b2b > 0 ? 10 : 0);
+            adj += 56 + (b2b > 0 ? 12 : 0);
           } else if (tspin === 1 && linesCleared >= 1) {
-            adj += 26;
+            adj += 28;
           } else if (linesCleared === 4) {
-            adj += 68 + (b2b > 0 ? 16 : 0);
+            adj += 78 + (b2b > 0 ? 18 : 0);
           } else if (linesCleared > 0 && b2b >= 4) {
             // Opportunistic Surge cash-out while downstacking.
-            adj += 34 + Math.min(5, b2b) * 4;
+            adj += 42 + Math.min(6, b2b) * 5;
           }
 
-          adj += linesCleared * (curHeight >= 12 ? 24 : 16);
+          adj += linesCleared * (curHeight >= 13 ? 24 : 16);
           if (linesCleared > 0 && combo >= 1) {
-            adj += Math.min(7, combo) * 9.5;
+            adj += Math.min(7, combo) * 10;
           }
           if (prevHoles >= 0) {
-            if (holes < curHoles) adj += (curHoles - holes) * 22;
-            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 19;
+            if (holes < curHoles) adj += (curHoles - holes) * 24;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 20;
           }
           if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
-          if (curHeight < 12 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+          if (curHeight < 13 && tsd.tSlots > 0 && holes <= curHoles + 1) {
             adj += tsd.adj * 0.65;
           }
           return adj;
         }
 
-        // Tempo offense: rapid B2B (TSD + Quad) + early Surge cash-out when pressure rises.
+        // Tempo offense: protect B2B into Surge (B2B>=4) with Quad + TSD, then cash out cleanly.
+        const b2bBoost = Math.min(6, b2b) * 5;
         if (tspin === 2 && linesCleared >= 2) {
-          adj += (linesCleared === 3 ? 138 : 118) + (b2b > 0 ? 20 : 0);
+          adj += (linesCleared === 3 ? 148 : 124) + b2bBoost;
         } else if (tspin === 2 && linesCleared === 1) {
-          adj += 40 + (b2b > 0 ? 10 : 0);
+          adj += 44 + Math.min(4, b2b) * 4;
         } else if (tspin === 1 && linesCleared >= 1) {
-          adj += 20;
+          adj += 22;
         } else if (linesCleared === 4) {
-          adj += 80 + (b2b > 0 ? 18 : 0);
-        } else if (linesCleared > 0 && b2b >= 4 && (curHeight >= 8 || holes > 0)) {
-          adj += 28 + Math.min(5, b2b) * 4;
-        } else if (linesCleared > 0 && holes === 0 && maxHeight < 9) {
-          adj -= b2b > 0 && b2b < 4 ? 16 : 10;
+          adj += 96 + b2bBoost;
+        } else if (linesCleared > 0 && b2b >= 4 && (curHeight >= 9 || holes >= 1)) {
+          adj += 38 + Math.min(6, b2b) * 5;
+        } else if (linesCleared > 0 && holes <= 1 && maxHeight < 11) {
+          adj -= b2b > 0 ? 55 + Math.min(5, b2b) * 8 : 14;
         }
 
         if (linesCleared > 0 && combo >= 1) {
           adj += Math.min(6, combo) * 6.5;
         }
 
-        if (colHeights[wellCol] === 0) adj += 14;
+        if (colHeights[wellCol] === 0) adj += 18;
         if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
-          adj -= holes === 0 ? 18 : 10;
+          adj -= holes === 0 ? 22 : 12;
         }
 
         adj += tsd.adj;
         if (tsd.tSlots > 0 && holes <= 2) {
-          if (tsd.wellEdgeSlot) adj += 12;
-          if (holdUpper === "T") adj += 20;
+          if (tsd.wellEdgeSlot) adj += 14;
+          if (holdUpper === "T") adj += 22;
         }
         return adj;
       },
