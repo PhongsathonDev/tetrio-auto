@@ -10,6 +10,7 @@ pub enum StrategyKind {
     Surge,
     Stall,
     AllClear,
+    QuickPlay,
 }
 
 impl StrategyKind {
@@ -22,6 +23,7 @@ impl StrategyKind {
             "surge" => Self::Surge,
             "stall" => Self::Stall,
             "allclear" => Self::AllClear,
+            "quickplay" => Self::QuickPlay,
             _ => Self::Clean,
         }
     }
@@ -36,13 +38,20 @@ impl StrategyKind {
             Self::Surge => "surge",
             Self::Stall => "stall",
             Self::AllClear => "allclear",
+            Self::QuickPlay => "quickplay",
         }
     }
 
     pub fn allow_tspin(self) -> bool {
         matches!(
             self,
-            Self::TSpin | Self::Tst | Self::Hybrid | Self::Surge | Self::Stall | Self::AllClear
+            Self::TSpin
+                | Self::Tst
+                | Self::Hybrid
+                | Self::Surge
+                | Self::Stall
+                | Self::AllClear
+                | Self::QuickPlay
         )
     }
 
@@ -51,7 +60,10 @@ impl StrategyKind {
     }
 
     pub(super) fn is_well_col(self, c: usize, w: usize) -> bool {
-        matches!(self, Self::Tetris | Self::Hybrid | Self::Surge) && c == w - 1
+        matches!(
+            self,
+            Self::Tetris | Self::Hybrid | Self::Surge | Self::QuickPlay
+        ) && c == w - 1
     }
 
     pub(super) fn scales(self) -> (f64, f64, f64) {
@@ -64,6 +76,7 @@ impl StrategyKind {
             Self::Surge => (0.92, 0.84, 1.0),
             Self::Stall => (1.18, 1.05, 1.0),
             Self::AllClear => (1.55, 1.15, 0.18),
+            Self::QuickPlay => (0.94, 0.86, 1.0),
         }
     }
 }
@@ -718,7 +731,102 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
             }
         }
         StrategyKind::AllClear => score_allclear(args),
+        StrategyKind::QuickPlay => score_quickplay(args),
     }
+}
+
+fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
+    let w = args.board.w;
+    let wc = w - 1;
+    let placed_in_col = |col: usize| (args.placed_mask & (1u32 << col)) != 0;
+    let ch = if args.prev_holes >= 0 {
+        args.prev_holes
+    } else {
+        args.holes
+    };
+    let ch_h = if args.prev_stack_h >= 0 {
+        args.prev_stack_h
+    } else {
+        args.max_h
+    };
+    let (tsd_adj, tsd_slots, tsd_well_edge) = score_tsd_targets(args.board, args.holes, 2);
+    let is_clean_donate = tsd_slots > 0 && args.holes <= 2 && ch_h < 10;
+    let in_downstack = !is_clean_donate && (ch >= 2 || ch_h >= 10);
+
+    let mut adj = 0.0;
+
+    if in_downstack {
+        if args.tspin == 2 && args.lc >= 2 {
+            adj += if args.lc == 3 { 124.0 } else { 102.0 } + if args.b2b > 0 { 16.0 } else { 0.0 };
+        } else if args.tspin == 2 && args.lc == 1 {
+            adj += 52.0 + if args.b2b > 0 { 10.0 } else { 0.0 };
+        } else if args.tspin == 1 && args.lc >= 1 {
+            adj += 26.0;
+        } else if args.lc == 4 {
+            adj += 68.0 + if args.b2b > 0 { 16.0 } else { 0.0 };
+        } else if args.lc > 0 && args.b2b >= 4 {
+            adj += 34.0 + f64::from(args.b2b.min(5)) * 4.0;
+        }
+
+        adj += f64::from(args.lc) * if ch_h >= 12 { 24.0 } else { 16.0 };
+        if args.lc > 0 && args.combo >= 1 {
+            adj += f64::from(args.combo.min(7)) * 9.5;
+        }
+        if args.prev_holes >= 0 {
+            if args.holes < ch {
+                adj += f64::from(ch - args.holes) * 22.0;
+            } else if args.holes > ch && tsd_slots == 0 {
+                adj -= f64::from(args.holes - ch) * 19.0;
+            }
+        }
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 1.5;
+        }
+        if ch_h < 12 && tsd_slots > 0 && args.holes <= ch + 1 {
+            adj += tsd_adj * 0.65;
+        }
+        return adj;
+    }
+
+    if args.tspin == 2 && args.lc >= 2 {
+        adj += if args.lc == 3 { 138.0 } else { 118.0 } + if args.b2b > 0 { 20.0 } else { 0.0 };
+    } else if args.tspin == 2 && args.lc == 1 {
+        adj += 40.0 + if args.b2b > 0 { 10.0 } else { 0.0 };
+    } else if args.tspin == 1 && args.lc >= 1 {
+        adj += 20.0;
+    } else if args.lc == 4 {
+        adj += 80.0 + if args.b2b > 0 { 18.0 } else { 0.0 };
+    } else if args.lc > 0 && args.b2b >= 4 && (ch_h >= 8 || args.holes > 0) {
+        adj += 28.0 + f64::from(args.b2b.min(5)) * 4.0;
+    } else if args.lc > 0 && args.holes == 0 && args.max_h < 9 {
+        adj -= if args.b2b > 0 && args.b2b < 4 {
+            16.0
+        } else {
+            10.0
+        };
+    }
+
+    if args.lc > 0 && args.combo >= 1 {
+        adj += f64::from(args.combo.min(6)) * 6.5;
+    }
+
+    if args.col_heights[wc] == 0 {
+        adj += 14.0;
+    }
+    if placed_in_col(wc) && tsd_slots == 0 && args.lc < 4 && args.tspin == 0 {
+        adj -= if args.holes == 0 { 18.0 } else { 10.0 };
+    }
+
+    adj += tsd_adj;
+    if tsd_slots > 0 && args.holes <= 2 {
+        if tsd_well_edge {
+            adj += 12.0;
+        }
+        if args.hold_upper == "T" {
+            adj += 20.0;
+        }
+    }
+    adj
 }
 
 fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
@@ -1013,6 +1121,27 @@ pub fn hold_margin_adjust(
                 }
             } else if best_tspin_lv > 0 && (holes > 0 || stack_height >= 6) {
                 30.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::QuickPlay => {
+            if best_tspin_lv > 0 {
+                40.0
+            } else if hold_upper == "T" && alt_tspin_lv == 2 && alt_lines_cleared >= 2 {
+                -18.0
+            } else if hold_upper == "I" && alt_lines_cleared == 4 {
+                -14.0
+            } else if b2b >= 4 && alt_lines_cleared >= 2 {
+                -12.0
+            } else if holes >= 2 || stack_height >= 10 {
+                if hold_upper == "T" { 10.0 } else { 0.0 }
+            } else if hold_upper == "T" {
+                26.0
+            } else if piece_upper == "T" {
+                if hold_upper.is_empty() { -26.0 } else { -16.0 }
+            } else if hold_upper == "I" {
+                18.0
             } else {
                 0.0
             }

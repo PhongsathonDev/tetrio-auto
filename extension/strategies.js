@@ -1008,6 +1008,112 @@
         if (bestTspinLv > 0 && (h > 0 || stackHeight >= 6)) return 30;
         return 0;
       }
+    },
+
+    quickplay: {
+      label: "Zenith Tempo (Quick Play)",
+      allowTSpin: true,
+      isWellCol: (c, w) => c === w - 1,
+      weightScale: { holes: 0.94, wells: 0.86 },
+      scoreAdjust({
+        board,
+        w,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        colHeights,
+        maxHeight,
+        placedInCol,
+        tspin,
+        combo,
+        b2b,
+        holdUpper,
+        prevHoles,
+        prevStackHeight
+      }) {
+        const wellCol = w - 1;
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const tsd = scoreTsdTargets(board, holes, 2);
+
+        const isCleanDonate = tsd.tSlots > 0 && holes <= 2 && curHeight < 10;
+        const inDownstack = !isCleanDonate && (curHoles >= 2 || curHeight >= 10);
+
+        let adj = 0;
+
+        if (inDownstack) {
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 124 : 102) + (b2b > 0 ? 16 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 52 + (b2b > 0 ? 10 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 26;
+          } else if (linesCleared === 4) {
+            adj += 68 + (b2b > 0 ? 16 : 0);
+          } else if (linesCleared > 0 && b2b >= 4) {
+            // Opportunistic Surge cash-out while downstacking.
+            adj += 34 + Math.min(5, b2b) * 4;
+          }
+
+          adj += linesCleared * (curHeight >= 12 ? 24 : 16);
+          if (linesCleared > 0 && combo >= 1) {
+            adj += Math.min(7, combo) * 9.5;
+          }
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 22;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 19;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
+          if (curHeight < 12 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+            adj += tsd.adj * 0.65;
+          }
+          return adj;
+        }
+
+        // Tempo offense: rapid B2B (TSD + Quad) + early Surge cash-out when pressure rises.
+        if (tspin === 2 && linesCleared >= 2) {
+          adj += (linesCleared === 3 ? 138 : 118) + (b2b > 0 ? 20 : 0);
+        } else if (tspin === 2 && linesCleared === 1) {
+          adj += 40 + (b2b > 0 ? 10 : 0);
+        } else if (tspin === 1 && linesCleared >= 1) {
+          adj += 20;
+        } else if (linesCleared === 4) {
+          adj += 80 + (b2b > 0 ? 18 : 0);
+        } else if (linesCleared > 0 && b2b >= 4 && (curHeight >= 8 || holes > 0)) {
+          adj += 28 + Math.min(5, b2b) * 4;
+        } else if (linesCleared > 0 && holes === 0 && maxHeight < 9) {
+          adj -= b2b > 0 && b2b < 4 ? 16 : 10;
+        }
+
+        if (linesCleared > 0 && combo >= 1) {
+          adj += Math.min(6, combo) * 6.5;
+        }
+
+        if (colHeights[wellCol] === 0) adj += 14;
+        if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
+          adj -= holes === 0 ? 18 : 10;
+        }
+
+        adj += tsd.adj;
+        if (tsd.tSlots > 0 && holes <= 2) {
+          if (tsd.wellEdgeSlot) adj += 12;
+          if (holdUpper === "T") adj += 20;
+        }
+        return adj;
+      },
+      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, stackHeight, holes, b2b }) {
+        if (bestTspinLv > 0) return 40;
+        if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
+        if (holdUpper === "I" && altLinesCleared === 4) return -14;
+        if (b2b >= 4 && altLinesCleared >= 2) return -12;
+        if ((typeof holes === "number" && holes >= 2) || stackHeight >= 10) {
+          return holdUpper === "T" ? 10 : 0;
+        }
+        if (holdUpper === "T") return 26;
+        if (pieceUpper === "T") return !holdUpper ? -26 : -16;
+        if (holdUpper === "I") return 18;
+        return 0;
+      }
     }
   };
 })();
