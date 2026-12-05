@@ -290,8 +290,45 @@
       label: "T-Spin / B2B",
       allowTSpin: true,
       weightScale: { holes: 0.9, wells: 0.8 },
-      scoreAdjust({ board, w, h, linesCleared, holes, maxHeight, tspin, b2b }) {
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        tspin,
+        combo,
+        b2b,
+        prevHoles,
+        prevStackHeight
+      }) {
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const tsd = maxHeight >= 16 ? { adj: 0, tSlots: 0 } : scoreTSDTargets(board, w, h, holes, true);
         let adj = 0;
+
+        if (!(tsd.tSlots > 0 && holes <= 2 && curHeight < 10) && (curHoles >= 2 || curHeight >= 11)) {
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 115 : 90) + (b2b > 0 ? 15 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 48 + (b2b > 0 ? 8 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 22;
+          } else if (linesCleared === 4) {
+            adj += 56 + (b2b > 0 ? 12 : 0);
+          }
+          adj += linesCleared * (curHeight >= 13 ? 20 : 14);
+          if (linesCleared > 0 && combo >= 1) adj += Math.min(5, combo) * 5;
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 22;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
+          if (curHeight < 12 && tsd.tSlots > 0 && holes <= curHoles + 1) adj += tsd.adj * 0.55;
+          return adj;
+        }
 
         if (tspin === 2 && linesCleared >= 2) {
           adj += (linesCleared === 3 ? 105 : 85) + (b2b > 0 ? 15 : 0);
@@ -306,16 +343,26 @@
         }
 
         // Reward ready TSD overhangs and open T-bases (_| |_) when board is clean.
-        adj += scoreTSDTargets(board, w, h, holes, true).adj;
-
+        adj += tsd.adj;
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared }) {
+      holdMarginAdjust({
+        pieceUpper,
+        holdUpper,
+        bestTspinLv,
+        altTspinLv,
+        altLinesCleared,
+        stackHeight,
+        holes
+      }) {
         if (bestTspinLv > 0) return 40;
         if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared >= 2) return -18;
+        if (holdUpper === "I" && altLinesCleared === 4) return -12;
+        if ((typeof holes === "number" && holes >= 3) || stackHeight >= 11) {
+          return holdUpper === "T" ? 10 : 0;
+        }
         if (holdUpper === "T") return 30;
         if (pieceUpper === "T") return !holdUpper ? -30 : -20;
-        if (holdUpper === "I" && altLinesCleared === 4) return -12;
         if (holdUpper === "I") return 10;
         return 0;
       }
@@ -326,40 +373,65 @@
       allowTSpin: true,
       strictOpener: true,
       weightScale: { holes: 0.82, wells: 0.72 },
-      scoreAdjust({ board, w, h, linesCleared, holes, coveredBlocks, maxHeight, tspin, b2b, pieceType, piecesPlaced }) {
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        tspin,
+        combo,
+        b2b,
+        pieceType,
+        piecesPlaced,
+        prevHoles,
+        prevStackHeight
+      }) {
         let adj = 0;
-        const emergency = maxHeight >= 15 || (holes >= 9 && coveredBlocks >= 18);
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
         const tstScore = maxHeight >= 15 ? 0 : scoreTSTTargets(board, w, h);
+        const pressured =
+          curHeight >= 12 || (curHoles >= 2 && (piecesPlaced < 0 || piecesPlaced >= 8)) || curHoles >= 7;
 
         if (tspin === 2 && linesCleared === 3) {
-          adj += 210 + (b2b > 0 ? 28 : 0);
+          adj += (pressured ? 190 : 210) + (b2b > 0 ? 28 : 0);
         } else if (tspin === 2 && linesCleared === 2) {
-          // Keep TSD strong, but don't cash out a built TST shell unless it's high/clean.
-          adj += (tstScore >= 70 && piecesPlaced >= 0 && piecesPlaced < 16 ? 78 : 106) + (b2b > 0 ? 18 : 0);
+          adj +=
+            (tstScore >= 70 && piecesPlaced >= 0 && piecesPlaced < 16
+              ? 78
+              : pressured
+              ? 98
+              : 106) + (b2b > 0 ? 18 : 0);
         } else if (tspin === 2 && linesCleared === 1) {
-          // Avoid cheap T-Spin Singles sabotaging an open TST / opener shell.
-          adj += (piecesPlaced >= 0 && piecesPlaced < 18 ? 16 : 38) + (b2b > 0 ? 8 : 0);
+          adj += (piecesPlaced >= 0 && piecesPlaced < 18 && !pressured ? 16 : 40) + (b2b > 0 ? 8 : 0);
         } else if (tspin === 1 && linesCleared >= 1) {
-          adj += 14;
+          adj += pressured ? 20 : 14;
         } else if (linesCleared === 4) {
-          adj += 48 + (b2b > 0 ? 12 : 0);
-        } else if (linesCleared > 0 && holes === 0 && maxHeight < 13) {
+          adj += (pressured ? 58 : 48) + (b2b > 0 ? 12 : 0);
+        } else if (!pressured && linesCleared > 0 && holes === 0 && maxHeight < 13) {
           adj -= 10;
         }
 
         // Save T pieces for actual T-Spins during opener/midgame instead of burning them flat.
-        if (pieceType === "T" && tspin === 0 && piecesPlaced >= 0 && piecesPlaced < 12) {
+        if (pieceType === "T" && tspin === 0 && piecesPlaced >= 0 && piecesPlaced < 12 && !pressured) {
           adj -= 28;
         }
 
-        if (emergency && tstScore < 90) {
-          adj += linesCleared * 14 - coveredBlocks * 2.1;
+        const tsdRes = maxHeight >= 16 ? { adj: 0, tSlots: 0 } : scoreTSDTargets(board, w, h, holes, true);
+        if (pressured && tstScore < 90) {
+          adj += linesCleared * (curHeight >= 13 ? 22 : 15);
+          if (linesCleared > 0 && combo >= 1) adj += Math.min(5, combo) * 5;
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 22;
+            else if (holes > curHoles && tsdRes.tSlots === 0) adj -= (holes - curHoles) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.55;
+          if (curHeight < 12 && tsdRes.tSlots > 0 && holes <= curHoles + 1) adj += tsdRes.adj * 0.65;
         } else {
-          const tsdRes = scoreTSDTargets(board, w, h, holes, true);
-          // When a TST setup is actively forming, prioritize TST over casual TSDs.
           adj += tstScore + tsdRes.adj * (tstScore >= 60 ? 0.45 : 0.72);
-
-          // Early-game DT Cannon / C-Spin opener guidance (first 2 bags).
           if (piecesPlaced >= 0 && piecesPlaced < 14 && maxHeight <= 11 && holes <= 6) {
             const fade = Math.max(0.3, 1 - piecesPlaced / 15);
             adj += scoreOpenerBlueprints(board, w, h) * 0.85 * fade;
@@ -368,10 +440,22 @@
 
         return adj;
       },
-      holdMarginAdjust({ pieceUpper, holdUpper, bestTspinLv, altTspinLv, altLinesCleared, piecesPlaced }) {
+      holdMarginAdjust({
+        pieceUpper,
+        holdUpper,
+        bestTspinLv,
+        altTspinLv,
+        altLinesCleared,
+        piecesPlaced,
+        stackHeight,
+        holes
+      }) {
         if (bestTspinLv > 0) return 45;
         if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared === 3) return -30;
         if (holdUpper === "T" && altTspinLv === 2 && altLinesCleared === 2 && piecesPlaced >= 14) return -14;
+        if (piecesPlaced >= 8 && ((typeof holes === "number" && holes >= 3) || stackHeight >= 11)) {
+          return holdUpper === "T" ? 10 : 0;
+        }
         if (piecesPlaced >= 0 && piecesPlaced < 12 && pieceUpper === "T" && !holdUpper) {
           return -55;
         }
