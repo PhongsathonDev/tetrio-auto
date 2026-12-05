@@ -1043,25 +1043,28 @@
 
         const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
         const inDownstack =
-          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 13) &&
-          (curHoles >= 3 || curHeight >= 13);
+          !(tsd.tSlots > 0 && holes <= 3 && curHeight < 14) &&
+          (curHoles >= 4 || curHeight >= 14);
 
         let adj = 0;
 
         if (inDownstack) {
           if (tspin === 2 && linesCleared >= 2) {
-            adj += (linesCleared === 3 ? 142 : 128) + Math.min(10, b2b) * 5;
+            adj += (linesCleared === 3 ? 148 : 132) + Math.min(10, b2b) * 5;
           } else if (tspin === 2 && linesCleared === 1) {
-            adj += 68 + Math.min(8, b2b) * 4;
+            adj += 72 + Math.min(8, b2b) * 4;
           } else if (tspin === 1 && linesCleared >= 1) {
-            adj += 52 + (b2b > 0 ? Math.min(8, b2b) * 4 : 0);
+            adj += 58 + (b2b > 0 ? Math.min(8, b2b) * 4 : 0);
           } else if (linesCleared === 4) {
-            adj += 92 + Math.min(10, b2b) * 5;
-          } else if (linesCleared > 0 && b2b >= 5) {
-            adj += 48 + Math.min(10, b2b) * 4;
+            adj += 98 + Math.min(10, b2b) * 5;
+          } else if (linesCleared > 0 && b2b >= 6) {
+            adj += 52 + Math.min(10, b2b) * 4;
+          } else if (linesCleared > 0 && b2b > 0 && curHeight < 15) {
+            // Keep B2B alive while downstacking unless near top-out.
+            adj -= 55 + Math.min(6, b2b) * 8;
           }
 
-          adj += linesCleared * (curHeight >= 14 ? 24 : 16);
+          adj += linesCleared * (curHeight >= 15 ? 26 : 14);
           if (linesCleared > 0 && combo >= 1) {
             adj += Math.min(6, combo) * 8;
           }
@@ -1070,7 +1073,7 @@
             else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 20;
           }
           if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
-          if (curHeight < 14 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+          if (curHeight < 15 && tsd.tSlots > 0 && holes <= curHoles + 1) {
             adj += tsd.adj * 0.65;
           }
           return adj;
@@ -1083,17 +1086,17 @@
           adj += 72 + Math.min(8, b2b) * 5;
         } else if (tspin === 1 && linesCleared >= 1) {
           // T-Spin Mini / TSS keeps B2B & Surge chain alive just like top Zenith players.
-          adj += 58 + Math.min(8, b2b) * 5;
+          adj += 62 + Math.min(8, b2b) * 5;
         } else if (linesCleared === 4) {
-          adj += 112 + b2bBoost;
+          adj += 116 + b2bBoost;
         } else if (linesCleared > 0 && !isB2bClear) {
-          if (b2b >= 6 && (curHeight >= 11 || holes >= 2)) {
-            adj += 55 + Math.min(15, b2b) * 5;
+          if (b2b >= 8 && (curHeight >= 13 || holes >= 3)) {
+            adj += 58 + Math.min(15, b2b) * 5;
           } else if (b2b > 0) {
             // Fiercely protect active B2B chain against accidental normal line clears.
-            adj -= 85 + Math.min(10, b2b) * 12;
+            adj -= 95 + Math.min(10, b2b) * 14;
           } else if (holes === 0 && maxHeight < 11) {
-            adj -= 16;
+            adj -= 18;
           }
         }
 
