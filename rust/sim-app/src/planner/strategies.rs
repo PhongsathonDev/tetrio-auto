@@ -54,16 +54,16 @@ impl StrategyKind {
         matches!(self, Self::Tetris | Self::Hybrid | Self::Surge) && c == w - 1
     }
 
-    pub(super) fn scales(self) -> (f64, f64) {
+    pub(super) fn scales(self) -> (f64, f64, f64) {
         match self {
-            Self::Clean => (1.15, 1.0),
-            Self::Tetris => (1.0, 1.0),
-            Self::TSpin => (0.9, 0.8),
-            Self::Tst => (0.82, 0.72),
-            Self::Hybrid => (0.94, 0.85),
-            Self::Surge => (0.92, 0.84),
-            Self::Stall => (1.18, 1.05),
-            Self::AllClear => (1.45, 1.15),
+            Self::Clean => (1.15, 1.0, 1.0),
+            Self::Tetris => (1.0, 1.0, 1.0),
+            Self::TSpin => (0.9, 0.8, 1.0),
+            Self::Tst => (0.82, 0.72, 1.0),
+            Self::Hybrid => (0.94, 0.85, 1.0),
+            Self::Surge => (0.92, 0.84, 1.0),
+            Self::Stall => (1.18, 1.05, 1.0),
+            Self::AllClear => (1.55, 1.15, 0.18),
         }
     }
 }
@@ -726,7 +726,7 @@ fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
             };
         }
 
-        // Prefer clean 4-high / 0-high columns and edge-contiguous 4-high side blocks (PCO style)
+        // Prefer clean 4-high / 0-high columns and PCO-style side-box packing (4x4 on left or right)
         let mut left_wall = 0;
         for &ch in args.col_heights.iter().take(w) {
             if ch == 4 {
@@ -743,14 +743,25 @@ fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
                 break;
             }
         }
-        adj += f64::from(left_wall.max(right_wall)) * 6.0;
+        adj += f64::from(left_wall.max(right_wall)) * 9.0;
 
-        for c in 0..w {
-            let ch = args.col_heights[c];
+        let left4: i32 = args.col_heights[..4.min(w)].iter().sum();
+        let right4: i32 = args.col_heights[w.saturating_sub(4)..w].iter().sum();
+        let total_blocks: i32 = args.col_heights[..w].iter().sum();
+        if total_blocks <= 22 {
+            let dominant = left4.max(right4);
+            let opposite = left4.min(right4);
+            adj += f64::from(dominant) * 3.2;
+            if dominant < 12 && opposite > 0 {
+                adj -= f64::from(opposite) * 2.4;
+            }
+        }
+
+        for &ch in args.col_heights.iter().take(w) {
             if ch == 4 {
-                adj += 3.5;
+                adj += 4.5;
             } else if ch == 3 && args.max_h == 4 {
-                adj -= 5.5;
+                adj -= 5.0;
             }
         }
     } else {
@@ -913,7 +924,11 @@ pub fn hold_margin_adjust(
         }
         StrategyKind::AllClear => {
             if holes == 0 && stack_height <= 5 {
-                8.0
+                if hold_upper == "I" || hold_upper == "O" {
+                    14.0
+                } else {
+                    8.0
+                }
             } else if best_tspin_lv > 0 && (holes > 0 || stack_height >= 6) {
                 30.0
             } else {

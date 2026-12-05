@@ -202,8 +202,8 @@ pub(super) fn eval_board_inner(
         }
     }
 
-    let (sh, sw) = ctx.strat.scales();
-    let mut score = WT[0] * (h as i32 - max_row) as f64
+    let (sh, sw, sl) = ctx.strat.scales();
+    let mut score = WT[0] * sl * (h as i32 - max_row) as f64
         + WT[1] * f64::from(eroded)
         + WT[2] * f64::from(row_trans)
         + WT[3] * f64::from(col_trans)

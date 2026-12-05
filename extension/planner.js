@@ -1171,14 +1171,14 @@
 
     for (let ci = 0; ci < choices.length; ci++) {
       const ch = choices[ci];
-      const cands = placements(game, board, ch.piece, 0, "allclear", true, {
+      const cands = placements(game, board, ch.piece, 0, "allclear", idx < 2, {
         combo: 0,
         b2b: 0,
-        allowTSpin: true,
+        allowTSpin: idx < 2,
         piecesPlaced: -1,
         holdUpper: ""
       });
-      cands.sort((a, b) => b.score1 - a.score1);
+      cands.sort((a, b) => a.holes - b.holes || b.score1 - a.score1);
       for (let i = 0; i < cands.length; i++) {
         const c = cands[i];
         const { stackHeight: nmh } = boardMetrics(c.nextBoard);
@@ -1210,12 +1210,14 @@
         if (!board[topR + r][c]) empty++;
       }
     }
-    if (empty === 0 || empty > 20 || empty % 4 !== 0) return null;
+    if (empty === 0 || empty > 24 || empty % 4 !== 0) return null;
     const queue = [curPiece];
     if (bag && bag.length) {
-      for (let i = 0; i < Math.min(5, bag.length); i++) queue.push(bag[i]);
+      for (let i = 0; i < Math.min(6, bag.length); i++) queue.push(bag[i]);
     }
-    return pcDfs(game, board, boxH, 0, holdPiece || null, queue, canHoldNow, { nodesLeft: 1500 });
+    return pcDfs(game, board, boxH, 0, holdPiece || null, queue, canHoldNow, {
+      nodesLeft: empty > 20 ? 3000 : 1800
+    });
   }
 
   core.planner = {

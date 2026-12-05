@@ -926,16 +926,16 @@ pub fn solve_pc(
             }
         }
     }
-    if empty == 0 || empty > 20 || !empty.is_multiple_of(4) {
+    if empty == 0 || empty > 24 || !empty.is_multiple_of(4) {
         return None;
     }
 
-    let mut queue = Vec::with_capacity(1 + bag.len().min(5));
+    let mut queue = Vec::with_capacity(1 + bag.len().min(6));
     queue.push(cur_piece);
-    for &p in bag.iter().take(5) {
+    for &p in bag.iter().take(6) {
         queue.push(p);
     }
-    let mut nodes_left = 1500i32;
+    let mut nodes_left = if empty > 20 { 3000i32 } else { 1800i32 };
     pc_dfs(
         board,
         box_h,
@@ -1032,8 +1032,8 @@ fn pc_dfs(
         let cfg = SearchCfg {
             preferred_r: 0,
             strat: StrategyKind::AllClear,
-            allow_tucks: true,
-            allow_tspin: true,
+            allow_tucks: idx < 2,
+            allow_tspin: idx < 2,
             combo: 0,
             b2b: 0,
             pieces_placed: -1,
@@ -1041,9 +1041,11 @@ fn pc_dfs(
         };
         let mut cands = find_placements_inner(board, piece, &cfg);
         cands.sort_by(|a, b| {
-            b.score1
-                .partial_cmp(&a.score1)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            a.holes.cmp(&b.holes).then_with(|| {
+                b.score1
+                    .partial_cmp(&a.score1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
         });
         for c in cands {
             let (nmh, _) = c.next_board.metrics();

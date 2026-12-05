@@ -522,7 +522,7 @@ impl BotPlayer {
             };
 
             let pc_hint = if strat == StrategyKind::AllClear && !use_bfs && !self.is_replan {
-                let bag_vec: Vec<Piece> = eng.bag.iter().copied().take(5).collect();
+                let bag_vec: Vec<Piece> = eng.bag.iter().copied().take(6).collect();
                 solve_pc(
                     &bb,
                     piece.piece,

@@ -763,7 +763,7 @@
     allclear: {
       label: "All Clear / PC",
       allowTSpin: true,
-      weightScale: { landing: 1.05, eroded: 1.0, rowTrans: 1.0, colTrans: 1.0, holes: 1.45, wells: 1.15 },
+      weightScale: { landing: 0.18, eroded: 1.0, rowTrans: 1.0, colTrans: 1.0, holes: 1.55, wells: 1.15 },
       scoreAdjust({
         board,
         w,
@@ -884,12 +884,25 @@
             if (colHeights[c] === 4) rightWall++;
             else break;
           }
-          adj += Math.max(leftWall, rightWall) * 6;
+          adj += Math.max(leftWall, rightWall) * 9;
+
+          let left4 = 0;
+          for (let c = 0; c < Math.min(4, bw); c++) left4 += colHeights[c];
+          let right4 = 0;
+          for (let c = Math.max(0, bw - 4); c < bw; c++) right4 += colHeights[c];
+          let totalBlocks = 0;
+          for (let c = 0; c < bw; c++) totalBlocks += colHeights[c];
+          if (totalBlocks <= 22) {
+            const dominant = Math.max(left4, right4);
+            const opposite = Math.min(left4, right4);
+            adj += dominant * 3.2;
+            if (dominant < 12 && opposite > 0) adj -= opposite * 2.4;
+          }
 
           for (let c = 0; c < bw; c++) {
             const ch = colHeights[c];
-            if (ch === 4) adj += 3.5;
-            else if (ch === 3 && maxHeight === 4) adj -= 5.5;
+            if (ch === 4) adj += 4.5;
+            else if (ch === 3 && maxHeight === 4) adj -= 5;
           }
         } else {
           // Recovery / Downstack mode: clean holes and drop height back into PC range (<= 4)
@@ -903,9 +916,11 @@
         }
         return adj;
       },
-      holdMarginAdjust({ bestTspinLv, stackHeight, holes }) {
+      holdMarginAdjust({ holdUpper, bestTspinLv, stackHeight, holes }) {
         const h = typeof holes === "number" ? holes : 0;
-        if (h === 0 && stackHeight <= 5) return 8;
+        if (h === 0 && stackHeight <= 5) {
+          return holdUpper === "I" || holdUpper === "O" ? 14 : 8;
+        }
         if (bestTspinLv > 0 && (h > 0 || stackHeight >= 6)) return 30;
         return 0;
       }
