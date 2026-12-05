@@ -430,6 +430,7 @@ impl BotPlayer {
             let allow_tspin = allow_soft_drop && (self.cfg.tucks || strat.allow_tspin());
             let next_type = eng.bag.front().copied();
             let next_next_type = eng.bag.get(1).copied();
+            let next3_type = eng.bag.get(2).copied();
 
             let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
             let clearance = Self::compute_clearance(&bb, piece.piece, piece.r, piece.x, cur_y);
@@ -527,6 +528,7 @@ impl BotPlayer {
                 next_type,
                 eng.hold,
                 next_next_type,
+                next3_type,
                 strat,
                 self.cfg.lookahead,
                 allow_tucks && !use_bfs,
@@ -576,6 +578,11 @@ impl BotPlayer {
                     } else {
                         eng.bag.get(2).copied()
                     };
+                    let alt_n3 = if eng.hold.is_some() {
+                        eng.bag.get(2).copied()
+                    } else {
+                        eng.bag.get(3).copied()
+                    };
                     let alt_gctx = if g >= 0.25 {
                         let spawn_y = if bb.fits(&ap.cells(0), 4, 18) { 18 } else { 17 };
                         Some(GravitySearchCtx {
@@ -598,6 +605,7 @@ impl BotPlayer {
                         alt_next,
                         Some(piece.piece),
                         alt_nn,
+                        alt_n3,
                         strat,
                         self.cfg.lookahead,
                         false,

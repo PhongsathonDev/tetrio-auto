@@ -759,6 +759,144 @@
         if (holdUpper === "I") return 18;
         return 0;
       }
+    },
+    allclear: {
+      label: "All Clear / PC",
+      allowTSpin: true,
+      weightScale: { landing: 1.05, eroded: 1.0, rowTrans: 1.0, colTrans: 1.0, holes: 1.45, wells: 1.15 },
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        colHeights,
+        maxHeight,
+        tspin,
+        combo,
+        prevHoles,
+        prevStackHeight
+      }) {
+        // Perfect Clear jackpot (highest priority)
+        if (linesCleared > 0 && maxHeight === 0) {
+          return 650 + linesCleared * 18 + Math.min(4, combo) * 10;
+        }
+
+        const chH = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const inPcBox = holes === 0 && maxHeight <= 4 && chH <= 5;
+        let adj = 0;
+
+        if (inPcBox) {
+          const boxH = maxHeight <= 2 ? 2 : 4;
+          const topR = h - boxH;
+          const bw = Math.min(10, w);
+          const visited = new Uint8Array(40);
+          const stackR = new Int32Array(40);
+          const stackC = new Int32Array(40);
+          let totalEmpty = 0;
+          let goodRegions = 0;
+          let badRegions = 0;
+          let badRem = 0;
+
+          for (let r = 0; r < boxH; r++) {
+            for (let c = 0; c < bw; c++) {
+              const idx = r * 10 + c;
+              if (visited[idx] || board[topR + r][c]) continue;
+              visited[idx] = 1;
+              let sp = 1;
+              stackR[0] = r;
+              stackC[0] = c;
+              let sz = 0;
+              while (sp > 0) {
+                sp--;
+                const cr = stackR[sp];
+                const cc = stackC[sp];
+                sz++;
+                if (cr > 0) {
+                  const nidx = (cr - 1) * 10 + cc;
+                  if (!visited[nidx] && !board[topR + cr - 1][cc]) {
+                    visited[nidx] = 1;
+                    stackR[sp] = cr - 1;
+                    stackC[sp] = cc;
+                    sp++;
+                  }
+                }
+                if (cr + 1 < boxH) {
+                  const nidx = (cr + 1) * 10 + cc;
+                  if (!visited[nidx] && !board[topR + cr + 1][cc]) {
+                    visited[nidx] = 1;
+                    stackR[sp] = cr + 1;
+                    stackC[sp] = cc;
+                    sp++;
+                  }
+                }
+                if (cc > 0) {
+                  const nidx = cr * 10 + (cc - 1);
+                  if (!visited[nidx] && !board[topR + cr][cc - 1]) {
+                    visited[nidx] = 1;
+                    stackR[sp] = cr;
+                    stackC[sp] = cc - 1;
+                    sp++;
+                  }
+                }
+                if (cc + 1 < bw) {
+                  const nidx = cr * 10 + (cc + 1);
+                  if (!visited[nidx] && !board[topR + cr][cc + 1]) {
+                    visited[nidx] = 1;
+                    stackR[sp] = cr;
+                    stackC[sp] = cc + 1;
+                    sp++;
+                  }
+                }
+              }
+              totalEmpty += sz;
+              if (sz % 4 === 0) {
+                goodRegions++;
+              } else {
+                badRegions++;
+                badRem += sz % 4;
+              }
+            }
+          }
+
+          if (badRegions === 0 && totalEmpty > 0) {
+            adj += goodRegions === 1 ? 44 : 20;
+          } else if (badRegions > 0) {
+            adj -= badRegions * 30 + badRem * 6;
+          }
+
+          adj += maxHeight <= 2 ? 32 : 24;
+
+          // Avoid breaking a clean PC box with premature non-PC line clears
+          if (linesCleared > 0) {
+            adj -= linesCleared === 1 ? 52 : linesCleared === 2 ? 36 : 26;
+          }
+
+          // Prefer clean 4-high / 0-high columns over jagged 3-high columns
+          for (let c = 0; c < bw; c++) {
+            const ch = colHeights[c];
+            if (ch === 4) adj += 3.5;
+            else if (ch === 3 && maxHeight === 4) adj -= 5.5;
+          }
+        } else {
+          // Recovery / Downstack mode: clean holes and drop height back into PC range (<= 4)
+          if (holes > 0) adj -= holes * 18;
+          if (coveredBlocks > 0) adj -= coveredBlocks * 2.5;
+          if (maxHeight > 4) adj -= (maxHeight - 4) * 16;
+          if (linesCleared > 0) adj += linesCleared * 20 + Math.min(5, combo) * 7;
+          if (prevHoles >= 0 && holes < prevHoles) adj += (prevHoles - holes) * 34;
+          if (tspin === 2 && linesCleared >= 2) adj += 55;
+          else if (tspin === 1 && linesCleared >= 1) adj += 25;
+        }
+        return adj;
+      },
+      holdMarginAdjust({ bestTspinLv, stackHeight, holes }) {
+        const h = typeof holes === "number" ? holes : 0;
+        if (h === 0 && stackHeight <= 5) return -8;
+        if (bestTspinLv > 0 && (h > 0 || stackHeight >= 6)) return 30;
+        return 0;
+      }
     }
   };
 })();

@@ -702,6 +702,7 @@
       const holdUpper = S.hold ? String(S.hold).toUpperCase() : "";
       const nextType = S.bag && S.bag.length ? S.bag[0] : null;
       const nextNextType = S.bag && S.bag.length > 1 ? S.bag[1] : null;
+      const next3Type = S.bag && S.bag.length > 2 ? S.bag[2] : null;
 
       const curY = Math.max(0, Math.min(boardH - 1, Math.ceil(piece.y || 0)));
       const clearance = computeClearance(S.board, game, piece.type, piece.r, piece.x, curY);
@@ -788,6 +789,7 @@
         holdUpper,
         holdType: S.hold || null,
         nextNextType,
+        next3Type,
         prevHoles: holes,
         prevStackHeight: stackHeight,
         gravityCtx
@@ -838,6 +840,9 @@
           const altNextNextType = S.hold
             ? (S.bag && S.bag[1]) || null
             : (S.bag && S.bag[2]) || null;
+          const altNext3Type = S.hold
+            ? (S.bag && S.bag[2]) || null
+            : (S.bag && S.bag[3]) || null;
           let altGravityCtx = null;
           if (g >= 0.25) {
             const altCells = getPieceCells(game, alt, 0);
@@ -875,6 +880,7 @@
               holdUpper: pUpper,
               holdType: piece.type,
               nextNextType: altNextNextType,
+              next3Type: altNext3Type,
               isHoldEval: true,
               gravityCtx: altGravityCtx
             }

@@ -821,6 +821,90 @@ fn best_1ply_score(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn eval_2ply_or_3ply(
+    board: &BitBoard,
+    p2: Piece,
+    p3: Option<Piece>,
+    strat: StrategyKind,
+    allow_ts: bool,
+    combo: i32,
+    b2b: i32,
+    pp: i32,
+    hold: &str,
+    high_g_fall: Option<(i32, bool)>,
+    beam2: usize,
+) -> f64 {
+    if beam2 == 0 || high_g_fall.is_some() {
+        return best_1ply_score(
+            board,
+            p2,
+            strat,
+            allow_ts,
+            combo,
+            b2b,
+            pp,
+            hold,
+            high_g_fall,
+        );
+    }
+    let Some(p3_piece) = p3 else {
+        return best_1ply_score(board, p2, strat, allow_ts, combo, b2b, pp, hold, None);
+    };
+
+    let next_pp = if pp >= 0 { pp + 1 } else { -1 };
+    let cfg2 = SearchCfg {
+        preferred_r: 0,
+        strat,
+        allow_tucks: false,
+        allow_tspin: strat.allow_tspin() && p2 == Piece::T && allow_ts,
+        combo,
+        b2b,
+        pieces_placed: next_pp,
+        hold_upper: hold,
+    };
+    let mut cands = find_placements_inner(board, p2, &cfg2);
+    if cands.is_empty() {
+        return -999.0;
+    }
+    cands.sort_by(|a, b| {
+        b.score1
+            .partial_cmp(&a.score1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let mut best = f64::NEG_INFINITY;
+    for c2 in cands.into_iter().take(beam2) {
+        let lc2 = c2.lines_cleared;
+        let nc2 = if lc2 > 0 { combo + 1 } else { 0 };
+        let nb2 = if lc2 > 0 {
+            if lc2 == 4 || c2.tspin_lv > 0 {
+                b2b + 1
+            } else {
+                0
+            }
+        } else {
+            b2b
+        };
+        let s3 = best_1ply_score(
+            &c2.next_board,
+            p3_piece,
+            strat,
+            allow_ts,
+            nc2,
+            nb2,
+            next_pp,
+            hold,
+            None,
+        );
+        let combined = 0.72 * c2.score1 + 0.28 * s3;
+        if combined > best {
+            best = combined;
+        }
+    }
+    best
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn choose_placement(
     board: &BitBoard,
     piece: Piece,
@@ -828,6 +912,7 @@ pub fn choose_placement(
     next_type: Option<Piece>,
     hold_type: Option<Piece>,
     next_next_type: Option<Piece>,
+    next3_type: Option<Piece>,
     strat: StrategyKind,
     use_lookahead: bool,
     allow_tucks: bool,
@@ -879,12 +964,13 @@ pub fn choose_placement(
 
     if use_lookahead && let Some(next_piece) = next_type {
         let next_upper = next_piece.upper();
-        let (mut alt_next, mut alt_hold, mut alt_pen, mut alt_cap) =
-            (None, base_hold, 0.0, usize::MAX);
+        let (mut alt_next, mut alt_n3, mut alt_hold, mut alt_pen, mut alt_cap) =
+            (None, None, base_hold, 0.0, usize::MAX);
         if let Some(hp) = hold_type
             && hp != next_piece
         {
             alt_next = Some(hp);
+            alt_n3 = next_next_type;
             alt_hold = next_upper;
             alt_pen = if strat.allow_tspin() && hp == Piece::T {
                 2.5
@@ -897,19 +983,44 @@ pub fn choose_placement(
             && nnp != next_piece
         {
             alt_next = Some(nnp);
+            alt_n3 = next3_type;
             alt_hold = next_upper;
             alt_pen = 8.5;
-            alt_cap = 3;
+            alt_cap = if strat == StrategyKind::AllClear {
+                4
+            } else {
+                3
+            };
         }
 
         let base_beam = if is_human { style_cfg.beam } else { 8 };
+        let pc_boost =
+            if strat == StrategyKind::AllClear && stack_height <= 6 && high_g_fall.is_none() {
+                2
+            } else {
+                0
+            };
         let has_imminent_t = strat.allow_tspin() && (base_hold == "T" || next_upper == "T");
         let beam = if has_imminent_t || hold_type.is_some() {
-            base_beam + 2
+            base_beam + 2 + pc_boost
         } else {
-            base_beam
+            base_beam + pc_boost
         };
         let limit = beam.min(all.len());
+
+        let (beam3_cap, beam2) = if high_g_fall.is_some()
+            || base_beam < 5
+            || (is_hold_eval && strat != StrategyKind::AllClear)
+        {
+            (0, 0)
+        } else if strat == StrategyKind::AllClear && stack_height <= 6 {
+            (
+                limit.min(if is_hold_eval { 4 } else { 7 }),
+                if is_hold_eval { 2 } else { 4 },
+            )
+        } else {
+            (limit.min(base_beam.min(6)), 3)
+        };
 
         for (i, c1) in all.iter_mut().take(limit).enumerate() {
             let lc = c1.lines_cleared;
@@ -923,9 +1034,11 @@ pub fn choose_placement(
             } else {
                 b2b
             };
-            let mut best_2ply = best_1ply_score(
+            let b2 = if i < beam3_cap { beam2 } else { 0 };
+            let mut best_2ply = eval_2ply_or_3ply(
                 &c1.next_board,
                 next_piece,
+                next_next_type,
                 strat,
                 allow_tspin,
                 next_combo,
@@ -933,13 +1046,15 @@ pub fn choose_placement(
                 pieces_placed,
                 base_hold,
                 high_g_fall,
+                b2,
             );
             if let Some(ap) = alt_next
                 && i < alt_cap
             {
-                let ab = best_1ply_score(
+                let ab = eval_2ply_or_3ply(
                     &c1.next_board,
                     ap,
+                    alt_n3,
                     strat,
                     allow_tspin,
                     next_combo,
@@ -947,6 +1062,7 @@ pub fn choose_placement(
                     pieces_placed,
                     alt_hold,
                     high_g_fall,
+                    b2,
                 ) - alt_pen;
                 if ab > best_2ply {
                     best_2ply = ab;

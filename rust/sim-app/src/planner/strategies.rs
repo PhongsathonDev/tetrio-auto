@@ -9,6 +9,7 @@ pub enum StrategyKind {
     Hybrid,
     Surge,
     Stall,
+    AllClear,
 }
 
 impl StrategyKind {
@@ -20,6 +21,7 @@ impl StrategyKind {
             "hybrid" => Self::Hybrid,
             "surge" => Self::Surge,
             "stall" => Self::Stall,
+            "allclear" => Self::AllClear,
             _ => Self::Clean,
         }
     }
@@ -33,13 +35,14 @@ impl StrategyKind {
             Self::Hybrid => "hybrid",
             Self::Surge => "surge",
             Self::Stall => "stall",
+            Self::AllClear => "allclear",
         }
     }
 
     pub fn allow_tspin(self) -> bool {
         matches!(
             self,
-            Self::TSpin | Self::Tst | Self::Hybrid | Self::Surge | Self::Stall
+            Self::TSpin | Self::Tst | Self::Hybrid | Self::Surge | Self::Stall | Self::AllClear
         )
     }
 
@@ -60,6 +63,7 @@ impl StrategyKind {
             Self::Hybrid => (0.94, 0.85),
             Self::Surge => (0.92, 0.84),
             Self::Stall => (1.18, 1.05),
+            Self::AllClear => (1.45, 1.15),
         }
     }
 }
@@ -635,7 +639,127 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
                 adj
             }
         }
+        StrategyKind::AllClear => score_allclear(args),
     }
+}
+
+fn score_allclear(args: &StrategyScoreArgs<'_>) -> f64 {
+    let mut adj = 0.0;
+    // Perfect Clear jackpot (highest priority)
+    if args.lc > 0 && args.max_h == 0 {
+        return 650.0 + f64::from(args.lc) * 18.0 + f64::from(args.combo.min(4)) * 10.0;
+    }
+
+    let ch_h = if args.prev_stack_h >= 0 {
+        args.prev_stack_h
+    } else {
+        args.max_h
+    };
+    let in_pc_box = args.holes == 0 && args.max_h <= 4 && ch_h <= 5;
+
+    if in_pc_box {
+        let box_h: usize = if args.max_h <= 2 { 2 } else { 4 };
+        let top_r = args.board.h - box_h;
+        let w = args.board.w.min(10);
+        let mut visited = [false; 40];
+        let mut stack = [(0usize, 0usize); 40];
+        let mut total_empty = 0i32;
+        let mut good_regions = 0i32;
+        let mut bad_regions = 0i32;
+        let mut bad_rem = 0i32;
+
+        for r in 0..box_h {
+            for c in 0..w {
+                let idx = r * 10 + c;
+                if visited[idx] || args.board.get(top_r + r, c) {
+                    continue;
+                }
+                visited[idx] = true;
+                let mut sp = 1usize;
+                stack[0] = (r, c);
+                let mut sz = 0i32;
+                while sp > 0 {
+                    sp -= 1;
+                    let (cr, cc) = stack[sp];
+                    sz += 1;
+                    let dirs = [
+                        (cr.wrapping_sub(1), cc),
+                        (cr + 1, cc),
+                        (cr, cc.wrapping_sub(1)),
+                        (cr, cc + 1),
+                    ];
+                    for (nr, nc) in dirs {
+                        if nr < box_h && nc < w {
+                            let nidx = nr * 10 + nc;
+                            if !visited[nidx] && !args.board.get(top_r + nr, nc) {
+                                visited[nidx] = true;
+                                stack[sp] = (nr, nc);
+                                sp += 1;
+                            }
+                        }
+                    }
+                }
+                total_empty += sz;
+                if sz % 4 == 0 {
+                    good_regions += 1;
+                } else {
+                    bad_regions += 1;
+                    bad_rem += sz % 4;
+                }
+            }
+        }
+
+        if bad_regions == 0 && total_empty > 0 {
+            adj += if good_regions == 1 { 44.0 } else { 20.0 };
+        } else if bad_regions > 0 {
+            adj -= f64::from(bad_regions) * 30.0 + f64::from(bad_rem) * 6.0;
+        }
+
+        adj += if args.max_h <= 2 { 32.0 } else { 24.0 };
+
+        // Avoid breaking a clean PC box with premature non-PC line clears
+        if args.lc > 0 {
+            adj -= match args.lc {
+                1 => 52.0,
+                2 => 36.0,
+                _ => 26.0,
+            };
+        }
+
+        // Prefer clean 4-high / 0-high columns over jagged 3-high columns
+        for c in 0..w {
+            let ch = args.col_heights[c];
+            if ch == 4 {
+                adj += 3.5;
+            } else if ch == 3 && args.max_h == 4 {
+                adj -= 5.5;
+            }
+        }
+    } else {
+        // Recovery / Downstack mode: clean holes and drop height back into PC range (<= 4)
+        if args.holes > 0 {
+            adj -= f64::from(args.holes) * 18.0;
+        }
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 2.5;
+        }
+        if args.max_h > 4 {
+            adj -= f64::from(args.max_h - 4) * 16.0;
+        }
+        if args.lc > 0 {
+            adj += f64::from(args.lc) * 20.0 + f64::from(args.combo.min(5)) * 7.0;
+        }
+        if args.prev_holes >= 0 && args.holes < args.prev_holes {
+            adj += f64::from(args.prev_holes - args.holes) * 34.0;
+        }
+        if args.tspin == 2 && args.lc >= 2 {
+            adj += 55.0;
+        } else if args.tspin == 1 && args.lc >= 1 {
+            adj += 25.0;
+        }
+    }
+
+    adj
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -765,6 +889,16 @@ pub fn hold_margin_adjust(
                 -20.0
             } else if hold_upper == "I" {
                 18.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::AllClear => {
+            if holes == 0 && stack_height <= 5 {
+                // In PC box mode, swap freely if it helps complete a PC
+                -8.0
+            } else if best_tspin_lv > 0 && (holes > 0 || stack_height >= 6) {
+                30.0
             } else {
                 0.0
             }
