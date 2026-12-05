@@ -103,6 +103,7 @@ struct BotPlan {
     tspin: Option<TSpinState>,
     pre_drop_paused: bool,
     use180: bool,
+    use_das: bool,
     path: Option<Vec<PlanStep>>,
     path_idx: usize,
 }
@@ -122,6 +123,13 @@ pub struct BotPlayer {
     last_key_at: f64,
     move_streak: i32,
     move_dir: i32,
+    move_held_key: Option<Key>,
+    move_held_wall_x: i32,
+    move_held_last_x: i32,
+    move_held_moved_at: f64,
+    move_held_down_at: f64,
+    move_held_moved: bool,
+    move_held_release_at: f64,
     soft_drop_held: bool,
     combo: i32,
     b2b: i32,
@@ -151,6 +159,13 @@ impl BotPlayer {
             last_key_at: -1000.0,
             move_streak: 0,
             move_dir: 0,
+            move_held_key: None,
+            move_held_wall_x: 0,
+            move_held_last_x: 0,
+            move_held_moved_at: 0.0,
+            move_held_down_at: 0.0,
+            move_held_moved: false,
+            move_held_release_at: 0.0,
             soft_drop_held: false,
             combo: 0,
             b2b: 0,
@@ -188,8 +203,126 @@ impl BotPlayer {
         self.soft_drop_held = false;
     }
 
+    fn release_move_key(&mut self, eng: &mut TetrioSimEngine, force_all: bool) -> bool {
+        let Some(key) = self.move_held_key else {
+            return false;
+        };
+        if !force_all && eng.now_ms - self.move_held_down_at < 34.0 {
+            return false;
+        }
+        eng.push_input(false, key, 0.9);
+        self.move_held_key = None;
+        self.move_held_wall_x = 0;
+        self.move_held_last_x = 0;
+        self.move_held_moved_at = 0.0;
+        self.move_held_down_at = 0.0;
+        self.move_held_moved = false;
+        self.move_held_release_at = 0.0;
+        self.last_key_at = eng.now_ms;
+        true
+    }
+
+    fn find_das_target(
+        bb: &BitBoard,
+        piece: Piece,
+        r: usize,
+        from_x: i32,
+        target_x: i32,
+        py_ceil: i32,
+        est_gravity: f64,
+    ) -> Option<(Key, i32)> {
+        if (target_x - from_x).abs() < 3 {
+            return None;
+        }
+        let cells = piece.cells(r);
+        let w = bb.w as i32;
+        let min_ox = cells.iter().map(|c| c.0).min().unwrap_or(0);
+        let max_ox = cells.iter().map(|c| c.0).max().unwrap_or(0);
+        let min_x = -min_ox;
+        let max_x = w - 1 - max_ox;
+        let dir = if target_x > from_x { 1 } else { -1 };
+        let wall_x = if dir < 0 { min_x } else { max_x };
+        if target_x != wall_x && target_x != wall_x - dir {
+            return None;
+        }
+        if est_gravity >= 4.0 {
+            let mut sim_y = py_ceil;
+            let mut tx = from_x;
+            loop {
+                if !bb.fits(&cells, tx, sim_y) {
+                    return None;
+                }
+                while bb.fits(&cells, tx, sim_y + 1) {
+                    sim_y += 1;
+                }
+                if tx == wall_x {
+                    break;
+                }
+                tx += dir;
+            }
+            let key = if dir > 0 {
+                Key::MoveRight
+            } else {
+                Key::MoveLeft
+            };
+            return Some((key, wall_x));
+        }
+        let extra_fall = (est_gravity * 8.0).ceil().clamp(1.0, 3.0) as i32;
+        let mut sim_y = py_ceil;
+        let mut tx = from_x;
+        loop {
+            if !bb.fits(&cells, tx, sim_y) {
+                return None;
+            }
+            if est_gravity < 0.15 {
+                if !bb.fits(&cells, tx, py_ceil + 1) || !bb.fits(&cells, tx, py_ceil + 2) {
+                    return None;
+                }
+            } else {
+                let mut dropped = 0;
+                while dropped < extra_fall && bb.fits(&cells, tx, sim_y + 1) {
+                    sim_y += 1;
+                    dropped += 1;
+                }
+            }
+            if tx == wall_x {
+                break;
+            }
+            tx += dir;
+        }
+        let key = if dir > 0 {
+            Key::MoveRight
+        } else {
+            Key::MoveLeft
+        };
+        Some((key, wall_x))
+    }
+
+    fn start_das_hold(
+        &mut self,
+        eng: &mut TetrioSimEngine,
+        key: Key,
+        wall_x: i32,
+        cur_x: i32,
+    ) -> bool {
+        if self.move_held_key.is_some() {
+            return false;
+        }
+        eng.push_input(true, key, 0.12);
+        self.move_held_key = Some(key);
+        self.move_held_wall_x = wall_x;
+        self.move_held_last_x = cur_x;
+        self.move_held_moved_at = eng.now_ms;
+        self.move_held_down_at = eng.now_ms;
+        self.move_held_moved = false;
+        self.move_held_release_at = 0.0;
+        self.last_key_at = eng.now_ms;
+        true
+    }
+
     fn reset_piece_state(&mut self, eng: &mut TetrioSimEngine) {
         self.release_soft_drop(eng);
+        self.release_move_key(eng, true);
         self.plan = None;
         self.dropped = false;
         self.hold_used = -1;
@@ -367,6 +500,69 @@ impl BotPlayer {
         } else {
             14
         };
+        if self.move_held_key.is_some() {
+            if piece.x != self.move_held_last_x {
+                self.move_held_last_x = piece.x;
+                self.move_held_moved_at = now_ms;
+                self.move_held_moved = true;
+            }
+            if piece.x == self.move_held_wall_x {
+                if is_human && piece.locking == 0 {
+                    if self.move_held_release_at == 0.0 {
+                        self.move_held_release_at = now_ms + self.bell_random(22.0, 62.0);
+                        return;
+                    }
+                    if now_ms < self.move_held_release_at {
+                        return;
+                    }
+                }
+                if !self.release_move_key(eng, false) {
+                    return;
+                }
+                self.pending = None;
+                self.stuck = 0;
+                self.move_streak = 0;
+                self.move_dir = 0;
+                let plan_x = self.plan.as_ref().map_or(piece.x, |p| p.x);
+                let wait = if piece.x == plan_x {
+                    if strict_net {
+                        self.step_delay(act, strict_net, 0.32, 36.0)
+                    } else if is_human {
+                        self.step_delay(act, strict_net, 0.28, 24.0)
+                    } else {
+                        20.0
+                    }
+                } else if strict_net {
+                    self.step_delay(act, strict_net, 0.48, 42.0)
+                } else if is_human {
+                    self.step_delay(act, strict_net, 0.42, 28.0)
+                } else {
+                    24.0_f64.max(act)
+                };
+                self.next_at = now_ms + wait;
+                return;
+            }
+            self.move_held_release_at = 0.0;
+            let wait_limit = if self.move_held_moved {
+                if strict_net { 240.0 } else { 160.0 }
+            } else if strict_net {
+                550.0
+            } else {
+                420.0
+            };
+            if now_ms - self.move_held_moved_at >= wait_limit {
+                if !self.release_move_key(eng, false) {
+                    return;
+                }
+                if let Some(pl) = &mut self.plan {
+                    pl.use_das = false;
+                }
+                self.next_at = now_ms + if strict_net { 36.0 } else { 24.0 };
+                return;
+            }
+            return;
+        }
+
         let early_lock_wakeup = piece.locking >= wakeup_lk
             && self.pending.is_none()
             && self
@@ -695,9 +891,27 @@ impl BotPlayer {
 
             let w = eng.width as i32;
             let dx_abs = (best.x - piece.x).abs();
+            let use_das = (!is_human && strict_net)
+                || (is_human && self.rng.next_f64() < style_cfg.das_finesse_chance);
+            let py_ceil = (piece.y.ceil() as i32).max(0);
+            let wants_das = use_das
+                && best.path.is_none()
+                && best.tuck.is_none()
+                && best.tspin.is_none()
+                && Self::find_das_target(
+                    &bb,
+                    piece.piece,
+                    best.r,
+                    piece.x,
+                    best.x,
+                    py_ceil,
+                    self.est_gravity,
+                )
+                .is_some();
             let can_pre_move = is_human
                 && !urgent
                 && best.path.is_none()
+                && !wants_das
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && dx_abs >= 2
@@ -711,6 +925,7 @@ impl BotPlayer {
             if is_human
                 && !urgent
                 && best.path.is_none()
+                && !wants_das
                 && best.tuck.is_none()
                 && best.tspin.is_none()
                 && !can_pre_move
@@ -764,6 +979,7 @@ impl BotPlayer {
                 tspin,
                 pre_drop_paused: urgent && skill >= 0.75,
                 use180,
+                use_das,
                 path: best.path,
                 path_idx: 0,
             });
@@ -1048,6 +1264,27 @@ impl BotPlayer {
         }
 
         if piece.x != plan_x {
+            let py_ceil = (piece.y.ceil() as i32).max(0);
+            if self
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.use_das && p.tuck.is_none() && p.tspin.is_none())
+                && (is_human || strict_net)
+            {
+                let bb = eng.bitboard();
+                if let Some((key, wall_x)) = Self::find_das_target(
+                    &bb,
+                    piece.piece,
+                    piece.r,
+                    piece.x,
+                    plan_x,
+                    py_ceil,
+                    self.est_gravity,
+                ) && self.start_das_hold(eng, key, wall_x, piece.x)
+                {
+                    return;
+                }
+            }
             let dx = plan_x - piece.x;
             let dir = if dx > 0 { 1 } else { -1 };
             let count = (dx.unsigned_abs() as usize).min(max_batch);

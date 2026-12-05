@@ -157,6 +157,11 @@ pub struct TetrioSimEngine {
     pub falling: Option<FallingPiece>,
     pub sleep_frames: i32,
     pub soft_drop_held: bool,
+    pub move_held_dir: i32,
+    pub move_hold_ms: f64,
+    pub arr_accum_ms: f64,
+    pub das_ms: f64,
+    pub arr_ms: f64,
     pub last_action_was_rotate: bool,
     pub last_rotate_was_90: bool,
     pub last_kick_index: usize,
@@ -233,6 +238,11 @@ impl TetrioSimEngine {
             falling: None,
             sleep_frames: 0,
             soft_drop_held: false,
+            move_held_dir: 0,
+            move_hold_ms: 0.0,
+            arr_accum_ms: 0.0,
+            das_ms: 133.0,
+            arr_ms: 33.0,
             last_action_was_rotate: false,
             last_rotate_was_90: false,
             last_kick_index: 0,
@@ -464,6 +474,24 @@ impl TetrioSimEngine {
     }
 
     pub fn move_piece(&mut self, dx: i32) -> bool {
+        if self.falling.is_some() && self.move_held_dir != 0 {
+            let frame_dt = 1000.0 / 60.0;
+            self.move_hold_ms += frame_dt;
+            if self.move_hold_ms >= self.das_ms {
+                if self.arr_ms <= 0.0 {
+                    while self.move_piece(self.move_held_dir) {}
+                } else {
+                    self.arr_accum_ms += frame_dt;
+                    while self.arr_accum_ms >= self.arr_ms {
+                        self.arr_accum_ms -= self.arr_ms;
+                        if !self.move_piece(self.move_held_dir) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         let Some(p) = self.falling else {
             return false;
         };
@@ -482,6 +510,24 @@ impl TetrioSimEngine {
     }
 
     pub fn rotate_piece(&mut self, delta_r: i32) -> bool {
+        if self.falling.is_some() && self.move_held_dir != 0 {
+            let frame_dt = 1000.0 / 60.0;
+            self.move_hold_ms += frame_dt;
+            if self.move_hold_ms >= self.das_ms {
+                if self.arr_ms <= 0.0 {
+                    while self.move_piece(self.move_held_dir) {}
+                } else {
+                    self.arr_accum_ms += frame_dt;
+                    while self.arr_accum_ms >= self.arr_ms {
+                        self.arr_accum_ms -= self.arr_ms;
+                        if !self.move_piece(self.move_held_dir) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         let Some(p) = self.falling else {
             return false;
         };
@@ -636,6 +682,24 @@ impl TetrioSimEngine {
     }
 
     pub fn lock_piece(&mut self, hard_drop: bool) {
+        if self.falling.is_some() && self.move_held_dir != 0 {
+            let frame_dt = 1000.0 / 60.0;
+            self.move_hold_ms += frame_dt;
+            if self.move_hold_ms >= self.das_ms {
+                if self.arr_ms <= 0.0 {
+                    while self.move_piece(self.move_held_dir) {}
+                } else {
+                    self.arr_accum_ms += frame_dt;
+                    while self.arr_accum_ms >= self.arr_ms {
+                        self.arr_accum_ms -= self.arr_ms;
+                        if !self.move_piece(self.move_held_dir) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         let Some(p) = self.falling else {
             return;
         };
@@ -791,6 +855,9 @@ impl TetrioSimEngine {
         self.used_soft_drop_on_piece = false;
         self.falling = None;
         self.soft_drop_held = false;
+        self.move_held_dir = 0;
+        self.move_hold_ms = 0.0;
+        self.arr_accum_ms = 0.0;
 
         if self.target_lines > 0 && self.stats.lines >= self.target_lines {
             self.playing = false;
@@ -816,6 +883,24 @@ impl TetrioSimEngine {
     }
 
     pub fn do_hold(&mut self) {
+        if self.falling.is_some() && self.move_held_dir != 0 {
+            let frame_dt = 1000.0 / 60.0;
+            self.move_hold_ms += frame_dt;
+            if self.move_hold_ms >= self.das_ms {
+                if self.arr_ms <= 0.0 {
+                    while self.move_piece(self.move_held_dir) {}
+                } else {
+                    self.arr_accum_ms += frame_dt;
+                    while self.arr_accum_ms >= self.arr_ms {
+                        self.arr_accum_ms -= self.arr_ms;
+                        if !self.move_piece(self.move_held_dir) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         let Some(p) = self.falling else {
             return;
         };
@@ -906,17 +991,29 @@ impl TetrioSimEngine {
                     self.soft_drop_held = ev.keydown;
                     continue;
                 }
+                if matches!(ev.key, Key::MoveLeft | Key::MoveRight) {
+                    let dir = if ev.key == Key::MoveLeft { -1 } else { 1 };
+                    if ev.keydown {
+                        if self.move_held_dir != dir {
+                            self.record_key_press(ev.key);
+                            self.move_piece(dir);
+                            self.move_held_dir = dir;
+                            self.move_hold_ms = 0.0;
+                            self.arr_accum_ms = 0.0;
+                        }
+                    } else if self.move_held_dir == dir {
+                        self.move_held_dir = 0;
+                        self.move_hold_ms = 0.0;
+                        self.arr_accum_ms = 0.0;
+                    }
+                    continue;
+                }
                 if !ev.keydown {
                     continue;
                 }
                 self.record_key_press(ev.key);
                 match ev.key {
-                    Key::MoveLeft => {
-                        self.move_piece(-1);
-                    }
-                    Key::MoveRight => {
-                        self.move_piece(1);
-                    }
+                    Key::MoveLeft | Key::MoveRight => {}
                     Key::RotateCW => {
                         self.rotate_piece(1);
                     }
@@ -931,6 +1028,24 @@ impl TetrioSimEngine {
                     Key::Hold => self.do_hold(),
                     Key::HardDrop => self.lock_piece(true),
                     Key::SoftDrop => {}
+                }
+            }
+        }
+
+        if self.falling.is_some() && self.move_held_dir != 0 {
+            let frame_dt = 1000.0 / 60.0;
+            self.move_hold_ms += frame_dt;
+            if self.move_hold_ms >= self.das_ms {
+                if self.arr_ms <= 0.0 {
+                    while self.move_piece(self.move_held_dir) {}
+                } else {
+                    self.arr_accum_ms += frame_dt;
+                    while self.arr_accum_ms >= self.arr_ms {
+                        self.arr_accum_ms -= self.arr_ms;
+                        if !self.move_piece(self.move_held_dir) {
+                            break;
+                        }
+                    }
                 }
             }
         }

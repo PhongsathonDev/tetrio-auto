@@ -27,7 +27,7 @@
 |---|---|
 | `START (Alt+B)` | เริ่ม / หยุดบอท (`Alt+B`) |
 | `Mode` | `Bot` / `Human` (สลับเร็วด้วย `Alt+M`) พร้อม `Style`: Beginner / Casual / Balanced / Pro / Master |
-| `Strategy` | กลยุทธ์วางตัว: `Clean / Downstack`, `Tetris / B2B`, `T-Spin / B2B`, `TST / Openers`, `TSD Hybrid / Downstack`, `B2B Surge`, `Stall / Attrition` |
+| `Strategy` | กลยุทธ์วางตัว: `Clean / Downstack`, `Tetris / B2B`, `T-Spin / B2B`, `TST / Openers`, `TSD Hybrid / Downstack`, `B2B Surge`, `Stall / Attrition`, `All Clear / PC` |
 | `Speed` | ปรับความเร็วแบบ `ms` ด้วยสไลเดอร์ (6–240 ms) พร้อมปุ่ม `-` / `+` และคีย์ลัด `Alt+[` / `Alt+]` |
 | `2-ply` / `Tucks` | เปิด/ปิด การอ่านชิ้นถัดไปล่วงหน้า 1 ตัว และ การสไลด์เข้าช่องว่างใต้หลังคา |
 | `Retry` | กด AGAIN/RETRY ให้อัตโนมัติเมื่อจบเกม (เฉพาะ solo) |
@@ -68,12 +68,12 @@ node sim.js --duel hybrid:tetris --seeds 6 --sdf 6 --verbose
   - `extension/hook.js` — ดักจับ instance เกมของ TETR.IO และสถานะบอร์ด/input (`window.__TA`)
   - `extension/strategies.js` — นิยามกลยุทธ์การวางตัว (`window.__TA_STRATEGIES`)
   - `extension/config.js` — ค่าเริ่มต้น, น้ำหนัก Dellacherie, และโปรไฟล์ `Human Style`
-  - `extension/planner.js` — ประเมินกระดาน, ตารางหมุนเตะ SRS, T-Spin และค้นหา 1-ply / 2-ply
+  - `extension/planner.js` — ประเมินกระดาน, ตารางหมุนเตะ SRS, T-Spin, Adaptive 3-ply lookahead และ Exact PC Solver
   - `extension/executor.js` — state machine ส่งปุ่ม (`tick()`), ระบบ Hold และ `window.__TA_BOT`
   - `extension/ui.js` — panel UI แบบ Shadow DOM และคีย์ลัด
 - `sim.js` + `sim/` — ตัวจำลอง TETR.IO แบบ 60 FPS (`engine.js`, `sandbox.js`, `duel.js`, `stats.js`, `test-rules.js`, `cli.js`)
 - `rust/sim-app/` — ตัวจำลอง Native Rust ความเร็วสูง (โครงสร้าง `planner/{strategies,eval,search}.rs` ตรงกับ `extension/`)
 - `AGENTS.md` — กติกาและข้อกำหนดสำหรับ AI ที่เข้ามาพัฒนา/ทดสอบโปรเจกต์
 - `TETRIO_RULES.md` — คู่มือกฎกติกา TETR.IO (Season 2 Attack/B2B/Surge/Combo/All-Spins, SRS+, Garbage และพิกัด engine)
-- `STRATEGY_SCORES.md` — สรุปคะแนนและผลทดสอบเปรียบเทียบกลยุทธ์ทั้ง 6 ตัว
+- `STRATEGY_SCORES.md` — สรุปคะแนนและผลทดสอบเปรียบเทียบกลยุทธ์ทั้ง 8 ตัว
 - `ROADMAP.md` — แผนพัฒนาต่อยอดและความสามารถถัดไป

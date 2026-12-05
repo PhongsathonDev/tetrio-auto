@@ -56,3 +56,8 @@ Read and follow these rules on every task in this repository. Before modifying p
 - **Strategies represent human playstyles, NOT rigid fixed scripts**:
   - Every strategy in `extension/strategies.js` (`window.__TA_STRATEGIES`) and `rust/sim-app/src/planner/strategies.rs` must stay true to its **named identity/goal** (e.g., `B2B Surge` builds & fires Surge, `TSD Hybrid` pressures with TSDs, `All Clear / PC` hunts Perfect Clears, `Tetris / B2B` stacks 9-0 for Quads, `Stall / Attrition` plays low & defensive), **while dynamically adapting to the current board and match situation** like a real human player of that playstyle.
   - Never force a strategy to play one blind, unchanging pattern regardless of state: when the stack is pressured (high stack, garbage holes, incoming threat, or broken setup), each strategy should naturally shift gears (downstack, combo/cancel, clear holes, or take opportunistic T-Spins/Quads to survive and reset) and return to its core identity once the board recovers.
+
+## 7. Pushback & Sanity-Check Rule
+
+- **Always warn the user before executing unusual, risky, or counterproductive requests**:
+  - If the user asks for something that risks anti-cheat disconnects/bans (e.g., disabling human input hygiene, forcing `Bot` mode or unsafe `speedMs` on live TETR.IO), contradicts TETR.IO physics/rules, or degrades bot survival/reliability without a clear reason, **stop and warn them clearly first** (explaining the exact risk or trade-off and proposing a safe alternative) instead of blindly complying.
