@@ -388,7 +388,6 @@ impl TetrioSimEngine {
         rem
     }
 
-    #[cfg(test)]
     pub fn get_pending_garbage_count(&self) -> i32 {
         self.pending_garbage.iter().map(|p| p.lines).sum()
     }

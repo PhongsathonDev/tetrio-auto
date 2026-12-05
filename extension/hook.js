@@ -85,6 +85,30 @@
     return cached;
   }
 
+  function readPendingGarbageCount(S) {
+    if (!S) return 0;
+    const raw =
+      S.impendingdamage != null
+        ? S.impendingdamage
+        : S.pendingGarbage != null
+        ? S.pendingGarbage
+        : S.incominggarbage != null
+        ? S.incominggarbage
+        : S.garbageQueue;
+    if (typeof raw === "number") return Math.max(0, raw);
+    if (Array.isArray(raw)) {
+      let sum = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const item = raw[i];
+        if (typeof item === "number") sum += item;
+        else if (item && typeof item.amt === "number") sum += item.amt;
+        else if (item && typeof item.lines === "number") sum += item.lines;
+      }
+      return Math.max(0, sum);
+    }
+    return 0;
+  }
+
   function getState() {
     const g = findGame();
     if (!g) return null;
@@ -108,6 +132,7 @@
       sleeping: !!(g.fm && typeof g.fm.IsSleep === "function" && g.fm.IsSleep()),
       pieces: S.stats ? S.stats.piecesplaced : 0,
       lines: S.stats ? S.stats.lines : 0,
+      pendingGarbage: readPendingGarbageCount(S),
       mission: S.setoptions && S.setoptions.mission ? S.setoptions.mission : "",
       boardWidth: S.setoptions ? S.setoptions.boardwidth : 10,
       boardHeight: S.setoptions ? S.setoptions.boardheight : 20,

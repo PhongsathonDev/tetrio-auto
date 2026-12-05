@@ -640,6 +640,7 @@ impl BotPlayer {
             let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
             let clearance = Self::compute_clearance(&bb, piece.piece, piece.r, piece.x, cur_y);
             let g = self.est_gravity;
+            let pending_garbage = eng.get_pending_garbage_count();
             let avail_frames = if piece.locking > 0 {
                 f64::from((30 - piece.locking).max(0))
             } else if g > 0.05 {
@@ -648,6 +649,7 @@ impl BotPlayer {
                 999.0
             };
             let urgent = avail_frames < 55.0 || piece.locking > 0 || g >= 0.25;
+            let pressure_urgent = urgent || pending_garbage >= 4 || stack_height >= 13;
             let use_bfs = self.is_replan || piece.locking > 0 || clearance <= 6 || g >= 0.25;
 
             let step_ms = if is_human { act * 0.85 } else { act };
@@ -666,18 +668,25 @@ impl BotPlayer {
                 let hd = if self.hold_used == serial { 0.65 } else { 1.0 };
                 let mut think =
                     act * self.bell_random(style_cfg.think_min, style_cfg.think_max) * hf * hd;
-                let pause_prob = if urgent {
-                    style_cfg.pause_chance * (1.0 - skill) * 0.45
+                let pause_prob = if pressure_urgent {
+                    style_cfg.pause_chance * (1.0 - skill) * if urgent { 0.2 } else { 0.35 }
                 } else {
                     style_cfg.pause_chance
                 };
                 if self.rng.next_f64() < pause_prob {
-                    let ps = (act / 55.0).clamp(0.35, 1.4) * if urgent { 0.55 } else { 1.0 };
+                    let ps =
+                        (act / 55.0).clamp(0.35, 1.4) * if pressure_urgent { 0.45 } else { 1.0 };
                     think += self.bell_random(style_cfg.pause_min, style_cfg.pause_max) * ps;
                 }
                 if urgent {
                     let factor = ((avail_frames - 22.0) / 33.0).clamp(0.0, 1.0);
                     think *= factor;
+                } else if pressure_urgent {
+                    think *= if pending_garbage >= 6 || stack_height >= 14 {
+                        0.62
+                    } else {
+                        0.78
+                    };
                 }
                 let base_floor = if strict_net { 34.0 } else { 18.0 };
                 let urgent_floor = if urgent {
@@ -785,6 +794,8 @@ impl BotPlayer {
                     self.b2b,
                     serial,
                     false,
+                    pending_garbage,
+                    g,
                     gctx,
                     &mut self.rng,
                 ) else {
@@ -865,6 +876,8 @@ impl BotPlayer {
                         self.b2b,
                         serial,
                         true,
+                        pending_garbage,
+                        g,
                         alt_gctx,
                         &mut self.rng,
                     ) {
@@ -892,7 +905,15 @@ impl BotPlayer {
                             holes,
                             self.b2b,
                         );
-                        if alt_best.score > best.score + base_margin + adj {
+                        let extra_cancel_adj = if pending_garbage >= 4
+                            && best.lines_cleared == 0
+                            && (alt_best.lines_cleared > 0 || alt_best.tspin_lv >= 2)
+                        {
+                            -f64::from((pending_garbage * 3).min(28))
+                        } else {
+                            0.0
+                        };
+                        if alt_best.score > best.score + base_margin + adj + extra_cancel_adj {
                             should_hold = true;
                         }
                     }
@@ -931,7 +952,7 @@ impl BotPlayer {
                 )
                 .is_some();
             let can_pre_move = is_human
-                && !urgent
+                && !pressure_urgent
                 && best.path.is_none()
                 && !wants_das
                 && best.tuck.is_none()
@@ -945,7 +966,7 @@ impl BotPlayer {
 
             let mut overshoot_x = None;
             if is_human
-                && !urgent
+                && !pressure_urgent
                 && best.path.is_none()
                 && !wants_das
                 && best.tuck.is_none()
@@ -999,7 +1020,7 @@ impl BotPlayer {
                 overshoot_x,
                 tuck,
                 tspin,
-                pre_drop_paused: urgent && skill >= 0.75,
+                pre_drop_paused: pressure_urgent && skill >= 0.55,
                 use180,
                 use_das,
                 path: best.path,
@@ -1342,7 +1363,11 @@ impl BotPlayer {
             return;
         }
 
-        if is_human && !self.plan.as_ref().unwrap().pre_drop_paused && piece.locking < 14 {
+        if is_human
+            && !self.plan.as_ref().unwrap().pre_drop_paused
+            && piece.locking < 14
+            && eng.get_pending_garbage_count() < 4
+        {
             self.plan.as_mut().unwrap().pre_drop_paused = true;
             let mult = if self.est_gravity >= 0.25 || piece.locking > 0 {
                 0.45 * (1.0 - skill)

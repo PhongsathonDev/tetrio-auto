@@ -37,6 +37,30 @@
     lastPushTenth = 0;
   }
 
+  function readPendingGarbage(S) {
+    if (!S) return 0;
+    const raw =
+      S.impendingdamage != null
+        ? S.impendingdamage
+        : S.pendingGarbage != null
+        ? S.pendingGarbage
+        : S.incominggarbage != null
+        ? S.incominggarbage
+        : S.garbageQueue;
+    if (typeof raw === "number") return Math.max(0, raw);
+    if (Array.isArray(raw)) {
+      let sum = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const item = raw[i];
+        if (typeof item === "number") sum += item;
+        else if (item && typeof item.amt === "number") sum += item.amt;
+        else if (item && typeof item.lines === "number") sum += item.lines;
+      }
+      return Math.max(0, sum);
+    }
+    return 0;
+  }
+
   function peekSubframeTenth(game, now) {
     const esm = game && game.esm;
     const curFrame = esm && typeof esm._frame === "number" ? esm._frame : null;
@@ -714,9 +738,11 @@
       const curY = Math.max(0, Math.min(boardH - 1, Math.ceil(piece.y || 0)));
       const clearance = computeClearance(S.board, game, piece.type, piece.r, piece.x, curY);
       const g = bot.estGravity;
+      const pendingGarbage = readPendingGarbage(S);
       const availFrames =
         curLk > 0 ? Math.max(0, 30 - curLk) : g > 0.05 ? clearance / g + 18 : 999;
       const urgent = availFrames < 55 || curLk > 0 || g >= 0.25;
+      const pressureUrgent = urgent || pendingGarbage >= 4 || stackHeight >= 13;
       const useBfs = bot.isReplan || curLk > 0 || clearance <= 6 || g >= 0.25;
 
       const stepMs = isHuman ? act * 0.85 : act;
@@ -730,17 +756,19 @@
         const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
         let think =
           act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
-        const pauseProb = urgent
-          ? styleCfg.pauseChance * (1 - skill) * 0.45
+        const pauseProb = pressureUrgent
+          ? styleCfg.pauseChance * (1 - skill) * (urgent ? 0.2 : 0.35)
           : styleCfg.pauseChance;
         if (Math.random() < pauseProb) {
           const pauseScale =
-            Math.min(1.4, Math.max(0.35, act / 55)) * (urgent ? 0.55 : 1);
+            Math.min(1.4, Math.max(0.35, act / 55)) * (pressureUrgent ? 0.45 : 1);
           think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
         }
         if (urgent) {
           const factor = Math.max(0, Math.min(1, (availFrames - 22) / 33));
           think *= factor;
+        } else if (pressureUrgent) {
+          think *= pendingGarbage >= 6 || stackHeight >= 14 ? 0.62 : 0.78;
         }
         const baseFloor = strictNet ? 34 : 18;
         const urgentFloor = urgent ? act * (1.35 - 1.13 * skill) : 0;
@@ -803,6 +831,8 @@
         next3Type,
         prevHoles: holes,
         prevStackHeight: stackHeight,
+        pendingGarbage,
+        gravity: g,
         gravityCtx
       };
       const pcHint =
@@ -954,6 +984,13 @@
                 altLinesCleared: altBest.linesCleared || 0
               });
             }
+            if (
+              pendingGarbage >= 4 &&
+              (best.linesCleared || 0) === 0 &&
+              ((altBest.linesCleared || 0) > 0 || (altBest.tspinLv || 0) >= 2)
+            ) {
+              margin -= Math.min(28, pendingGarbage * 3);
+            }
             if (altBest.score > best.score + margin) {
               shouldHold = true;
             }
@@ -986,7 +1023,7 @@
 
       const canPreMove =
         isHuman &&
-        !urgent &&
+        !pressureUrgent &&
         !best.path &&
         !wantsDas &&
         !best.tuck &&
@@ -1001,7 +1038,7 @@
       let overshootX = null;
       if (
         isHuman &&
-        !urgent &&
+        !pressureUrgent &&
         !best.path &&
         !wantsDas &&
         !best.tuck &&
@@ -1047,7 +1084,7 @@
               dropAt: 0
             }
           : null,
-        preDropPaused: urgent && skill >= 0.75,
+        preDropPaused: pressureUrgent && skill >= 0.55,
         use180: !isHuman || Math.random() < styleCfg.use180Chance,
         useDas,
         path: best.path || null,
@@ -1440,7 +1477,12 @@
       return;
     }
 
-    if (isHuman && !bot.plan.preDropPaused && (piece.locking || 0) < 14) {
+    if (
+      isHuman &&
+      !bot.plan.preDropPaused &&
+      (piece.locking || 0) < 14 &&
+      readPendingGarbage(S) < 4
+    ) {
       bot.plan.preDropPaused = true;
       const mult =
         bot.estGravity >= 0.25 || (piece.locking || 0) > 0

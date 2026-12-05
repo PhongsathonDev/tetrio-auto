@@ -804,6 +804,7 @@ class TetrioSimEngine {
         get holdlocked() { return self.holdlocked; },
         get falling() { return self.falling; },
         get stats() { return self.stats; },
+        get impendingdamage() { return self.getPendingGarbageCount(); },
         get setoptions() { return self.setoptions; },
         get playing() { return self.playing; },
         get started() { return self.started; },

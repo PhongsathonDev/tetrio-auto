@@ -272,6 +272,7 @@ struct SearchCfg<'a> {
     b2b: i32,
     pieces_placed: i32,
     hold_upper: &'a str,
+    pending_garbage: i32,
 }
 
 fn find_placements_inner(
@@ -333,6 +334,7 @@ fn find_placements_inner(
                 hold_upper: cfg.hold_upper,
                 prev_holes: prev_m.1,
                 prev_stack_h: prev_m.0,
+                pending_garbage: cfg.pending_garbage,
             };
             let res = eval_board_inner(board, cells, x, y, &ctx);
             keys.push(key);
@@ -630,6 +632,7 @@ fn find_reachable_placements(
                 hold_upper: cfg.hold_upper,
                 prev_holes: prev_m.1,
                 prev_stack_h: prev_m.0,
+                pending_garbage: cfg.pending_garbage,
             };
             let res = eval_board_inner(board, cells, x, y, &ctx);
             let bfs_penalty = ((rot_count - 2).max(0) as f64) * 0.35 + (steps as f64) * 0.04;
@@ -817,6 +820,7 @@ fn best_1ply_score(
         b2b,
         pieces_placed: if pp >= 0 { pp + 1 } else { -1 },
         hold_upper: hold,
+        pending_garbage: 0,
     };
     let cands = if let Some((fall_per_step, allow_180)) = high_g_fall {
         let spawn_y = if board.fits(&piece.cells(0), 4, 18) {
@@ -891,6 +895,7 @@ fn eval_2ply_or_3ply(
         b2b,
         pieces_placed: next_pp,
         hold_upper: hold,
+        pending_garbage: 0,
     };
     let mut cands = find_placements_inner(board, p2, &cfg2);
     if cands.is_empty() {
@@ -1068,6 +1073,7 @@ fn pc_dfs(
             b2b: 0,
             pieces_placed: -1,
             hold_upper: "",
+            pending_garbage: 0,
         };
         let mut cands = find_placements_inner(board, piece, &cfg);
         cands.sort_by(|a, b| {
@@ -1129,6 +1135,8 @@ pub fn choose_placement(
     b2b: i32,
     pieces_placed: i32,
     is_hold_eval: bool,
+    pending_garbage: i32,
+    gravity: f64,
     gravity_ctx: Option<GravitySearchCtx>,
     rng: &mut crate::rules::Rng,
 ) -> Option<PlacementCandidate> {
@@ -1142,6 +1150,7 @@ pub fn choose_placement(
         b2b,
         pieces_placed,
         hold_upper: base_hold,
+        pending_garbage,
     };
     let mut all = if let Some(gctx) = gravity_ctx {
         find_reachable_placements(board, piece, &cfg, gctx)
@@ -1150,6 +1159,30 @@ pub fn choose_placement(
     };
     if all.is_empty() {
         return None;
+    }
+
+    if gravity >= 0.25 {
+        let high_g = gravity >= 1.0;
+        for c in &mut all {
+            let mut exec_risk = 0.0;
+            if let Some(ref path) = c.path
+                && path.len() > 4
+            {
+                exec_risk += ((path.len() - 4) as f64) * if high_g { 7.5 } else { 3.5 };
+            }
+            if c.tuck.is_some() {
+                exec_risk += if high_g { 16.0 } else { 7.0 };
+            } else if c.tspin_lv > 0
+                && let Some(ref path) = c.path
+                && path.len() > 5
+            {
+                exec_risk += if high_g { 12.0 } else { 5.0 };
+            }
+            if exec_risk > 0.0 {
+                c.score1 -= exec_risk;
+                c.score -= exec_risk;
+            }
+        }
     }
 
     let high_g_fall = gravity_ctx.and_then(|g| {

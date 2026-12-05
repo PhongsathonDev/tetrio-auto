@@ -85,6 +85,7 @@ pub(super) struct EvalCtx<'a> {
     pub hold_upper: &'a str,
     pub prev_holes: i32,
     pub prev_stack_h: i32,
+    pub pending_garbage: i32,
 }
 
 pub(super) struct EvalResult {
@@ -229,6 +230,51 @@ pub(super) fn eval_board_inner(
         prev_holes: ctx.prev_holes,
         prev_stack_h: ctx.prev_stack_h,
     });
+
+    if ctx.pending_garbage > 0 {
+        let pg = ctx.pending_garbage;
+        if lc > 0 {
+            let stack_pressure = if ctx.prev_stack_h >= 11 { 3.5 } else { 2.2 };
+            score += f64::from(pg.min(8)) * stack_pressure;
+            let base_atk = if ctx.tspin == 2 {
+                match lc {
+                    3 => 6,
+                    2 => 4,
+                    _ => 2,
+                }
+            } else if lc == 4 {
+                4
+            } else {
+                (lc - 1).max(0)
+            };
+            let b2b_atk = if ctx.b2b > 0 && (lc == 4 || ctx.tspin > 0) {
+                1
+            } else {
+                0
+            };
+            let combo_atk = if ctx.combo >= 2 {
+                (ctx.combo / 2).min(4)
+            } else {
+                0
+            };
+            let cancelled = pg.min(base_atk + b2b_atk + combo_atk);
+            score += f64::from(cancelled) * 4.5;
+            if pg >= 6
+                && ctx.b2b >= 4
+                && lc < 4
+                && ctx.tspin == 0
+                && (ctx.prev_stack_h >= 9 || pg >= 8)
+            {
+                score += 30.0 + f64::from(ctx.b2b.min(6)) * 4.0;
+            }
+        } else if pg >= 3 {
+            let eff_h = max_h + pg.min(8);
+            if eff_h >= 15 {
+                let pen = (f64::from(eff_h - 14) * 9.0 + f64::from(pg.min(8)) * 2.5).min(60.0);
+                score -= pen;
+            }
+        }
+    }
 
     EvalResult {
         score,

@@ -36,6 +36,8 @@
     const prevHoles = extra && typeof extra.prevHoles === "number" ? extra.prevHoles : -1;
     const prevStackHeight =
       extra && typeof extra.prevStackHeight === "number" ? extra.prevStackHeight : -1;
+    const pendingGarbage =
+      extra && typeof extra.pendingGarbage === "number" ? Math.max(0, extra.pendingGarbage) : 0;
     const h = board.length;
     const w = board[0].length;
     const b = board.map((row) => row.map((v) => (v == null || v === 0 ? 0 : 1)));
@@ -182,6 +184,43 @@
         prevHoles,
         prevStackHeight
       });
+    }
+
+    if (pendingGarbage > 0) {
+      if (linesCleared > 0) {
+        // Clearing any line delays garbage flush in TETR.IO and cancels 1:1 with attack.
+        const stackPressure = prevStackHeight >= 11 ? 3.5 : 2.2;
+        score += Math.min(pendingGarbage, 8) * stackPressure;
+        const estAtk =
+          (tspin === 2
+            ? linesCleared === 3
+              ? 6
+              : linesCleared === 2
+              ? 4
+              : 2
+            : linesCleared === 4
+            ? 4
+            : Math.max(0, linesCleared - 1)) +
+          (b2b > 0 && (linesCleared === 4 || tspin > 0) ? 1 : 0) +
+          (combo >= 2 ? Math.min(4, Math.floor(combo / 2)) : 0);
+        const cancelled = Math.min(pendingGarbage, estAtk);
+        score += cancelled * 4.5;
+        // Cash out Surge immediately to cancel heavy incoming spikes when threatened.
+        if (
+          pendingGarbage >= 6 &&
+          b2b >= 4 &&
+          linesCleared < 4 &&
+          tspin === 0 &&
+          (prevStackHeight >= 9 || pendingGarbage >= 8)
+        ) {
+          score += 30 + Math.min(6, b2b) * 4;
+        }
+      } else if (pendingGarbage >= 3) {
+        const effHeight = maxHeight + Math.min(8, pendingGarbage);
+        if (effHeight >= 15) {
+          score -= Math.min(60, (effHeight - 14) * 9 + Math.min(8, pendingGarbage) * 2.5);
+        }
+      }
     }
 
     return { score, holes, linesCleared, tspin, nextBoard: a };
@@ -338,6 +377,8 @@
     const piecesPlaced =
       stateCtx && typeof stateCtx.piecesPlaced === "number" ? stateCtx.piecesPlaced : -1;
     const holdUpper = stateCtx && stateCtx.holdUpper ? stateCtx.holdUpper : "";
+    const pendingGarbage =
+      stateCtx && typeof stateCtx.pendingGarbage === "number" ? stateCtx.pendingGarbage : 0;
     const prevM =
       stateCtx && typeof stateCtx.prevHoles === "number"
         ? { holes: stateCtx.prevHoles, stackHeight: stateCtx.prevStackHeight }
@@ -364,7 +405,8 @@
             piecesPlaced,
             holdUpper,
             prevHoles: prevM.holes,
-            prevStackHeight: prevM.stackHeight
+            prevStackHeight: prevM.stackHeight,
+            pendingGarbage
           });
         byCells.set(key, {
           r,
@@ -532,6 +574,8 @@
     const piecesPlaced =
       stateCtx && typeof stateCtx.piecesPlaced === "number" ? stateCtx.piecesPlaced : -1;
     const holdUpper = stateCtx && stateCtx.holdUpper ? stateCtx.holdUpper : "";
+    const pendingGarbage =
+      stateCtx && typeof stateCtx.pendingGarbage === "number" ? stateCtx.pendingGarbage : 0;
     const prevM =
       stateCtx && typeof stateCtx.prevHoles === "number"
         ? { holes: stateCtx.prevHoles, stackHeight: stateCtx.prevStackHeight }
@@ -584,7 +628,8 @@
             piecesPlaced,
             holdUpper,
             prevHoles: prevM.holes,
-            prevStackHeight: prevM.stackHeight
+            prevStackHeight: prevM.stackHeight,
+            pendingGarbage
           });
         const bfsPenalty = Math.max(0, rotCount - 2) * 0.35 + steps * 0.04;
         const adjScore = res.score - bfsPenalty;
@@ -875,10 +920,30 @@
     stateCtx = null
   ) {
     const gravityCtx = stateCtx && stateCtx.gravityCtx ? stateCtx.gravityCtx : null;
+    const gravity = stateCtx && typeof stateCtx.gravity === "number" ? stateCtx.gravity : 0;
     const all = gravityCtx
       ? findReachablePlacements(game, board, type, strategy, stateCtx, gravityCtx)
       : placements(game, board, type, preferredR, strategy, allowTucks, stateCtx);
     if (!all.length) return null;
+    if (gravity >= 0.25) {
+      const highG = gravity >= 1.0;
+      for (let i = 0; i < all.length; i++) {
+        const c = all[i];
+        let execRisk = 0;
+        if (c.path && c.path.length > 4) {
+          execRisk += (c.path.length - 4) * (highG ? 7.5 : 3.5);
+        }
+        if (c.tuck) {
+          execRisk += highG ? 16 : 7;
+        } else if (c.tspinLv > 0 && c.path && c.path.length > 5) {
+          execRisk += highG ? 12 : 5;
+        }
+        if (execRisk > 0) {
+          c.score1 -= execRisk;
+          c.score -= execRisk;
+        }
+      }
+    }
     all.sort((a, b) => b.score1 - a.score1);
 
     const highGFall =
