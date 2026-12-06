@@ -367,7 +367,7 @@
     const maxX = w - 1 - maxOx;
     const dir = dx > 0 ? 1 : -1;
     const wallX = dir < 0 ? minX : maxX;
-    if (targetX !== wallX && (Math.abs(dx) < 3 || targetX !== wallX - dir)) return null;
+    if (targetX !== wallX && targetX !== wallX - dir) return null;
     if (estGravity >= 4.0) {
       let simY = pyCeil;
       for (let tx = fromX; ; tx += dir) {
@@ -382,7 +382,7 @@
     for (let tx = fromX; ; tx += dir) {
       if (!fits(board, cells, tx, simY)) return null;
       if (estGravity < 0.15) {
-        if (!fits(board, cells, tx, pyCeil + 1) || !fits(board, cells, tx, pyCeil + 2)) {
+        if (!fits(board, cells, tx, pyCeil + 1)) {
           return null;
         }
       } else {

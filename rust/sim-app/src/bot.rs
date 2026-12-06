@@ -245,7 +245,7 @@ impl BotPlayer {
         let max_x = w - 1 - max_ox;
         let dir = if dx > 0 { 1 } else { -1 };
         let wall_x = if dir < 0 { min_x } else { max_x };
-        if target_x != wall_x && (dx.abs() < 3 || target_x != wall_x - dir) {
+        if target_x != wall_x && target_x != wall_x - dir {
             return None;
         }
         if est_gravity >= 4.0 {
@@ -278,7 +278,7 @@ impl BotPlayer {
                 return None;
             }
             if est_gravity < 0.15 {
-                if !bb.fits(&cells, tx, py_ceil + 1) || !bb.fits(&cells, tx, py_ceil + 2) {
+                if !bb.fits(&cells, tx, py_ceil + 1) {
                     return None;
                 }
             } else {

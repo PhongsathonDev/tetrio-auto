@@ -91,7 +91,7 @@
       moveFirstChance: 0.14,
       overshootChance: 0.015,
       use180Chance: 0.85,
-      dasFinesseChance: 0.84,
+      dasFinesseChance: 0.90,
       holdMarginMin: 24,
       holdMarginMax: 42
     },
@@ -113,7 +113,7 @@
       moveFirstChance: 0.08,
       overshootChance: 0.005,
       use180Chance: 0.94,
-      dasFinesseChance: 0.92,
+      dasFinesseChance: 0.96,
       holdMarginMin: 22,
       holdMarginMax: 34
     },
@@ -135,7 +135,7 @@
       moveFirstChance: 0.04,
       overshootChance: 0.002,
       use180Chance: 0.98,
-      dasFinesseChance: 0.96,
+      dasFinesseChance: 0.99,
       holdMarginMin: 18,
       holdMarginMax: 28
     }
