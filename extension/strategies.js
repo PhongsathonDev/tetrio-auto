@@ -1043,15 +1043,15 @@
         const surgeLines = hasSurge ? Math.min(12, b2b - 1) : 0;
         const shouldRelease =
           hasSurge &&
-          (curHeight >= 14 ||
-            curHoles >= 5 ||
-            holes >= 6 ||
-            (b2b >= 12 && (curHeight >= 11 || curHoles >= 4)) ||
-            b2b >= 16);
+          (curHeight >= 15 ||
+            curHoles >= 6 ||
+            holes >= 7 ||
+            (b2b >= 14 && (curHeight >= 12 || curHoles >= 4)) ||
+            b2b >= 18);
         const inEmergency =
           !hasSurge &&
-          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 13) &&
-          (curHeight >= 14 || (curHoles >= 4 && curHeight >= 10 && b2b < 3) || curHoles >= 5);
+          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 15) &&
+          (curHeight >= 16 || (curHoles >= 5 && curHeight >= 12 && b2b < 3) || curHoles >= 6);
 
         if (shouldRelease) {
           const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
@@ -1121,15 +1121,17 @@
           adj += 116 + b2bBoost + rushSurge;
         } else if (linesCleared > 0) {
           if (b2b > 0) {
-            adj -= 135 + Math.min(10, b2b) * 12 + linesCleared * 8;
-          } else if (holes <= 2 && maxHeight < 12) {
-            adj -= 42 + linesCleared * 6;
+            adj -= 145 + Math.min(10, b2b) * 12 + linesCleared * 8;
+          } else if (combo >= 2 && (holes > 0 || curHeight >= 10)) {
+            adj += Math.min(8, combo) * 10 + linesCleared * 8;
+          } else if (holes <= 2 && maxHeight < 14) {
+            adj -= 58 + linesCleared * 8;
           } else {
             adj -= 12;
           }
         }
         if (isB2bClear && combo > 0) {
-          adj += Math.min(6, combo) * 6;
+          adj += 14 + Math.min(8, combo) * 10;
         }
 
         if (holes <= 1 && curHeight < 12) {

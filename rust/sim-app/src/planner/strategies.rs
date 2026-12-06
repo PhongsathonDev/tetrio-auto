@@ -761,14 +761,14 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         0.0
     };
     let should_release = has_surge
-        && (ch_h >= 14
-            || ch >= 5
-            || args.holes >= 6
-            || (args.b2b >= 12 && (ch_h >= 11 || ch >= 4))
-            || args.b2b >= 16);
+        && (ch_h >= 15
+            || ch >= 6
+            || args.holes >= 7
+            || (args.b2b >= 14 && (ch_h >= 12 || ch >= 4))
+            || args.b2b >= 18);
     let in_emergency = !has_surge
-        && !(slots > 0 && args.holes <= 2 && ch_h < 13)
-        && (ch_h >= 14 || (ch >= 4 && ch_h >= 10 && args.b2b < 3) || ch >= 5);
+        && !(slots > 0 && args.holes <= 2 && ch_h < 15)
+        && (ch_h >= 16 || (ch >= 5 && ch_h >= 12 && args.b2b < 3) || ch >= 6);
 
     if should_release {
         let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
@@ -840,9 +840,11 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         116.0 + b2b_boost + rush_surge
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            -(135.0 + f64::from(args.b2b.min(10)) * 12.0 + f64::from(args.lc) * 8.0)
-        } else if args.holes <= 2 && args.max_h < 12 {
-            -(42.0 + f64::from(args.lc) * 6.0)
+            -(145.0 + f64::from(args.b2b.min(10)) * 12.0 + f64::from(args.lc) * 8.0)
+        } else if args.combo >= 2 && (args.holes > 0 || ch_h >= 10) {
+            f64::from(args.combo.min(8)) * 10.0 + f64::from(args.lc) * 8.0
+        } else if args.holes <= 2 && args.max_h < 14 {
+            -(58.0 + f64::from(args.lc) * 8.0)
         } else {
             -12.0
         }
@@ -850,7 +852,7 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         0.0
     };
     if is_b2b_clear && args.combo > 0 {
-        adj += f64::from(args.combo.min(6)) * 6.0;
+        adj += 14.0 + f64::from(args.combo.min(8)) * 10.0;
     }
 
     if args.holes <= 1 && ch_h < 12 {

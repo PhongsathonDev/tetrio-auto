@@ -1,6 +1,6 @@
 {
   "name": "tetrio-auto",
-  "version": "1.17.1",
+  "version": "1.17.2",
   "private": true,
   "description": "Auto-play bot extension and 60 FPS offline simulator for TETR.IO",
   "scripts": {
