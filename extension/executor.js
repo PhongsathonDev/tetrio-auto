@@ -292,7 +292,45 @@
       maxCombo: 0,
       replanCount: 0,
       stallResets: 0,
-      b2bBreaks: []
+      b2bBreaks: [],
+      events: [],
+      web: null
+    };
+  }
+
+  function readWebStats(S) {
+    const st = S && S.stats ? S.stats : null;
+    if (!st) return null;
+    const c = st.clears || {};
+    const f = st.finesse || {};
+    const g = st.garbage || {};
+    return {
+      pieces: st.piecesplaced || 0,
+      lines: st.lines || 0,
+      holds: st.holds || 0,
+      inputs: st.inputs || 0,
+      btb: typeof st.btb === "number" ? st.btb : typeof S.btb === "number" ? S.btb : null,
+      topBtb: typeof st.topbtb === "number" ? st.topbtb : null,
+      combo: typeof st.combo === "number" ? st.combo : typeof S.combo === "number" ? S.combo : null,
+      topCombo: typeof st.topcombo === "number" ? st.topcombo : null,
+      finesseFaults: typeof f.faults === "number" ? f.faults : null,
+      finessePerfect: typeof f.perfectpieces === "number" ? f.perfectpieces : null,
+      sent: typeof g.sent === "number" ? g.sent : null,
+      attack: typeof g.attack === "number" ? g.attack : null,
+      received: typeof g.received === "number" ? g.received : null,
+      clears: {
+        singles: c.singles || 0,
+        doubles: c.doubles || 0,
+        triples: c.triples || 0,
+        quads: c.quads || 0,
+        tsm: c.minitspins || 0,
+        tsms: c.minitspinsingles || 0,
+        tss: c.tspinsingles || 0,
+        tsmd: c.minitspindoubles || 0,
+        tsd: c.tspindoubles || 0,
+        tst: c.tspintriples || 0,
+        pc: c.allclear || 0
+      }
     };
   }
 
@@ -609,13 +647,24 @@
         const log = bot.sessionLog;
         const cleared = Math.max(0, totalLines - bot.prevLines);
         const prevB2B = bot.b2b;
+        const prevCombo = bot.combo;
+        const lastPlan = bot.plan
+          ? {
+              type: bot.plan.type || null,
+              tspinLv: bot.plan.tspinLv || 0,
+              useDas: !!bot.plan.useDas
+            }
+          : null;
+        const web = readWebStats(S);
+        if (web) log.web = web;
         bot.prevLines = totalLines;
         log.pieces++;
         log.lines += cleared;
         if (cleared > 0) {
           bot.combo++;
           if (bot.combo > log.maxCombo) log.maxCombo = bot.combo;
-          const tsLv = bot.plan ? bot.plan.tspinLv || 0 : 0;
+          const tsLv = lastPlan ? lastPlan.tspinLv : 0;
+          let isB2bBreak = false;
           if (tsLv === 2) {
             if (cleared >= 3) log.tst++;
             else if (cleared === 2) log.tsd++;
@@ -631,20 +680,61 @@
             if (cleared === 1) log.singles++;
             else if (cleared === 2) log.doubles++;
             else if (cleared === 3) log.triples++;
-            if (prevB2B > 0 && log.b2bBreaks.length < 25) {
-              const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
-              log.b2bBreaks.push({
-                piece: serial,
-                b2bBefore: prevB2B,
-                cleared,
-                maxH: m.maxHeight,
-                holes: m.holes
-              });
+            if (prevB2B > 0) {
+              isB2bBreak = true;
+              if (log.b2bBreaks.length < 25) {
+                const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+                log.b2bBreaks.push({
+                  piece: serial,
+                  type: lastPlan ? lastPlan.type : null,
+                  b2bBefore: prevB2B,
+                  cleared,
+                  maxH: m.maxHeight,
+                  holes: m.holes,
+                  webBtb: web ? web.btb : null
+                });
+              }
             }
             bot.b2b = 0;
           }
           if (bot.b2b > log.maxB2B) log.maxB2B = bot.b2b;
+          if (log.events.length < 60) {
+            const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+            log.events.push({
+              piece: serial,
+              type: lastPlan ? lastPlan.type : null,
+              cleared,
+              kind: isB2bBreak ? "b2b_break" : "clear",
+              ext: {
+                b2b: bot.b2b,
+                prevB2B,
+                combo: bot.combo,
+                tspinLv: tsLv,
+                useDas: lastPlan ? lastPlan.useDas : false
+              },
+              web: web
+                ? { btb: web.btb, combo: web.combo, sent: web.sent, faults: web.finesseFaults }
+                : null,
+              maxH: m.maxHeight,
+              holes: m.holes
+            });
+          }
         } else {
+          if (prevCombo >= 2 && log.events.length < 60) {
+            const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+            log.events.push({
+              piece: serial,
+              type: lastPlan ? lastPlan.type : null,
+              cleared: 0,
+              kind: "combo_break",
+              ext: { b2b: bot.b2b, prevCombo, combo: 0 },
+              web: web
+                ? { btb: web.btb, combo: web.combo, sent: web.sent, faults: web.finesseFaults }
+                : null,
+              maxH: m.maxHeight,
+              holes: m.holes
+            });
+          }
           bot.combo = 0;
         }
       }
