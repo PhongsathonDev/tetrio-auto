@@ -1008,6 +1008,168 @@
         if (bestTspinLv > 0 && (h > 0 || stackHeight >= 6)) return 30;
         return 0;
       }
+    },
+    zenith: {
+      label: "Zenith 6-3 Surge",
+      allowTSpin: true,
+      isWellCol: (c, w) => c === Math.max(0, w - 4),
+      weightScale: { holes: 0.94, wells: 0.85 },
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        colHeights,
+        placedInCol,
+        tspin,
+        b2b,
+        pieceType,
+        holdUpper,
+        prevHoles,
+        prevStackHeight
+      }) {
+        const curHoles = prevHoles >= 0 ? prevHoles : holes;
+        const curHeight = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        const wellCol = Math.max(0, w - 4);
+        const tsd =
+          maxHeight >= 16
+            ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
+            : scoreTSDTargets(board, w, h, holes, true, 0);
+        const hasSurge = b2b >= 5;
+        const surgeLines = hasSurge ? Math.min(12, b2b - 1) : 0;
+        const shouldRelease =
+          hasSurge &&
+          (curHeight >= 12 ||
+            curHoles >= 4 ||
+            holes >= 5 ||
+            (b2b >= 6 && (curHeight >= 9 || curHoles >= 2 || holes >= 3)) ||
+            b2b >= 8);
+        const inEmergency =
+          !hasSurge &&
+          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 12) &&
+          (curHeight >= 14 || (curHoles >= 4 && curHeight >= 10 && b2b < 3) || curHoles >= 5);
+
+        if (shouldRelease) {
+          const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
+          let adj = 0;
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 128 : 104) + 16;
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 58;
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += linesCleared >= 2 ? 44 : 32;
+          } else if (linesCleared === 4) {
+            adj += 86;
+          } else if (linesCleared > 0 && !isB2bClear) {
+            adj += surgeLines * 13.5 + linesCleared * 22;
+          }
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 22;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.4;
+          return adj;
+        }
+
+        if (inEmergency) {
+          let adj = 0;
+          if (tspin === 2 && linesCleared >= 2) {
+            adj += (linesCleared === 3 ? 120 : 96) + (b2b > 0 ? 18 : 0);
+          } else if (tspin === 2 && linesCleared === 1) {
+            adj += 64 + (b2b > 0 ? 12 : 0);
+          } else if (tspin === 1 && linesCleared >= 1) {
+            adj += 32;
+          } else if (linesCleared === 4) {
+            adj += 80 + (b2b > 0 ? 16 : 0);
+          }
+          adj += linesCleared * (curHeight >= 14 ? 24 : 15);
+          if (b2b >= 3 && curHeight < 13 && linesCleared > 0 && linesCleared < 4 && tspin === 0) {
+            adj -= 20;
+          }
+          if (prevHoles >= 0) {
+            if (holes < curHoles) adj += (curHoles - holes) * 24;
+            else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 20;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.5;
+          if (curHeight < 13 && tsd.tSlots > 0 && holes <= curHoles + 1) {
+            adj += tsd.adj * 0.55;
+          }
+          return adj;
+        }
+
+        const b2bBoost = Math.min(6, b2b) * 5;
+        const rushSurge = b2b === 4 ? 24 : 0;
+        let adj = 0;
+        if (tspin === 2 && linesCleared >= 2) {
+          adj += (linesCleared === 3 ? 146 : 122) + b2bBoost + rushSurge;
+        } else if (tspin === 2 && linesCleared === 1) {
+          adj += 70 + b2bBoost + rushSurge * 0.8;
+        } else if (tspin === 1 && linesCleared >= 1) {
+          adj += (linesCleared >= 2 ? 52 : 42) + (b2b >= 2 ? 16 : 0);
+        } else if (linesCleared === 4) {
+          adj += 112 + b2bBoost + rushSurge;
+        } else if (linesCleared > 0) {
+          if (b2b > 0) {
+            adj -= 84 + Math.min(6, b2b) * 10 + linesCleared * 6;
+          } else if (holes <= 2 && maxHeight < 12) {
+            adj -= 28 + linesCleared * 4;
+          } else {
+            adj -= 10;
+          }
+        }
+
+        if (holes <= 1 && curHeight < 12) {
+          if (colHeights[wellCol] === 0) adj += 18;
+          if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
+            adj -= holes === 0 ? 26 : 14;
+          }
+        }
+        if (holes === 0) adj += 10;
+
+        const tsdScale =
+          holdUpper === "T" || pieceType === "T"
+            ? holes <= 1
+              ? 0.90
+              : 0.56
+            : holes === 0
+            ? 0.54
+            : 0.30;
+        adj += tsd.adj * tsdScale;
+        if (tsd.tSlots > 0 && holes <= 1 && holdUpper === "T") {
+          adj += 22;
+        }
+
+        return adj;
+      },
+      holdMarginAdjust({
+        pieceUpper,
+        holdUpper,
+        b2b,
+        bestTspinLv,
+        altTspinLv,
+        altLinesCleared,
+        stackHeight,
+        holes
+      }) {
+        if (bestTspinLv > 0) return 46;
+        if (
+          holdUpper === "T" &&
+          (altTspinLv === 2 || (altTspinLv === 1 && b2b >= 2 && altLinesCleared >= 1))
+        ) {
+          return -22;
+        }
+        if (holdUpper === "I" && altLinesCleared === 4) return -20;
+        if (((typeof holes === "number" && holes >= 3) || stackHeight >= 12) && b2b < 5) {
+          return holdUpper === "T" ? 14 : 0;
+        }
+        if (holdUpper === "T") return 26;
+        if (pieceUpper === "T") return !holdUpper ? -26 : -18;
+        if (holdUpper === "I") return 26;
+        return 0;
+      }
     }
   };
 })();
