@@ -761,33 +761,36 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         0.0
     };
     let should_release = has_surge
-        && (ch_h >= 12
-            || ch >= 4
-            || args.holes >= 5
-            || (args.b2b >= 6 && (ch_h >= 9 || ch >= 2 || args.holes >= 3))
-            || args.b2b >= 8);
+        && (ch_h >= 14
+            || ch >= 5
+            || args.holes >= 6
+            || (args.b2b >= 12 && (ch_h >= 11 || ch >= 4))
+            || args.b2b >= 16);
     let in_emergency = !has_surge
-        && !(slots > 0 && args.holes <= 2 && ch_h < 12)
+        && !(slots > 0 && args.holes <= 2 && ch_h < 13)
         && (ch_h >= 14 || (ch >= 4 && ch_h >= 10 && args.b2b < 3) || ch >= 5);
 
     if should_release {
         let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
         let mut adj = if args.tspin == 2 && args.lc >= 2 {
-            (if args.lc == 3 { 128.0 } else { 104.0 }) + 16.0
+            (if args.lc == 3 { 132.0 } else { 108.0 }) + 16.0
         } else if args.tspin == 2 && args.lc == 1 {
-            58.0
+            62.0
         } else if args.tspin == 1 && args.lc >= 1 {
-            if args.lc >= 2 { 44.0 } else { 32.0 }
+            if args.lc >= 2 { 52.0 } else { 40.0 }
         } else if args.lc == 4 {
-            86.0
+            88.0
         } else if args.lc > 0 && !is_b2b_clear {
-            surge_lines * 13.5 + f64::from(args.lc) * 22.0
+            surge_lines * 14.0 + f64::from(args.lc) * 24.0
         } else {
             0.0
         };
+        if args.lc > 0 && args.combo > 0 {
+            adj += f64::from(args.combo.min(8)) * 9.0;
+        }
         if args.prev_holes >= 0 {
             if args.holes < ch {
-                adj += f64::from(ch - args.holes) * 22.0;
+                adj += f64::from(ch - args.holes) * 24.0;
             } else if args.holes > ch && slots == 0 {
                 adj -= f64::from(args.holes - ch) * 18.0;
             }
@@ -802,8 +805,11 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         let p = [96.0, 120.0, 64.0, 32.0, 80.0, 16.0, 18.0, 12.0, 0.0, 0.0];
         let mut adj = score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
             + f64::from(args.lc) * if ch_h >= 14 { 24.0 } else { 15.0 };
+        if args.lc > 0 && args.combo > 0 {
+            adj += f64::from(args.combo.min(8)) * 9.0;
+        }
         if args.b2b >= 3 && ch_h < 13 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= 20.0;
+            adj -= 24.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
@@ -821,27 +827,31 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
         return adj;
     }
 
-    let b2b_boost = f64::from(args.b2b.min(6)) * 5.0;
+    let b2b_boost = f64::from(args.b2b.min(10)) * 5.0;
     let rush_surge = if args.b2b == 4 { 24.0 } else { 0.0 };
+    let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
     let mut adj = if args.tspin == 2 && args.lc >= 2 {
-        (if args.lc == 3 { 146.0 } else { 122.0 }) + b2b_boost + rush_surge
+        (if args.lc == 3 { 150.0 } else { 124.0 }) + b2b_boost + rush_surge
     } else if args.tspin == 2 && args.lc == 1 {
-        70.0 + b2b_boost + rush_surge * 0.8
+        78.0 + b2b_boost + rush_surge * 0.8
     } else if args.tspin == 1 && args.lc >= 1 {
-        (if args.lc >= 2 { 52.0 } else { 42.0 }) + if args.b2b >= 2 { 16.0 } else { 0.0 }
+        (if args.lc >= 2 { 64.0 } else { 52.0 }) + if args.b2b > 0 { 22.0 } else { 10.0 }
     } else if args.lc == 4 {
-        112.0 + b2b_boost + rush_surge
+        116.0 + b2b_boost + rush_surge
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            -(84.0 + f64::from(args.b2b.min(6)) * 10.0 + f64::from(args.lc) * 6.0)
+            -(135.0 + f64::from(args.b2b.min(10)) * 12.0 + f64::from(args.lc) * 8.0)
         } else if args.holes <= 2 && args.max_h < 12 {
-            -(28.0 + f64::from(args.lc) * 4.0)
+            -(42.0 + f64::from(args.lc) * 6.0)
         } else {
-            -10.0
+            -12.0
         }
     } else {
         0.0
     };
+    if is_b2b_clear && args.combo > 0 {
+        adj += f64::from(args.combo.min(6)) * 6.0;
+    }
 
     if args.holes <= 1 && ch_h < 12 {
         if args.col_heights[wc] == 0 {

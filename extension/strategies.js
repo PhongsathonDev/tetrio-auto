@@ -1025,6 +1025,7 @@
         colHeights,
         placedInCol,
         tspin,
+        combo,
         b2b,
         pieceType,
         holdUpper,
@@ -1042,32 +1043,35 @@
         const surgeLines = hasSurge ? Math.min(12, b2b - 1) : 0;
         const shouldRelease =
           hasSurge &&
-          (curHeight >= 12 ||
-            curHoles >= 4 ||
-            holes >= 5 ||
-            (b2b >= 6 && (curHeight >= 9 || curHoles >= 2 || holes >= 3)) ||
-            b2b >= 8);
+          (curHeight >= 14 ||
+            curHoles >= 5 ||
+            holes >= 6 ||
+            (b2b >= 12 && (curHeight >= 11 || curHoles >= 4)) ||
+            b2b >= 16);
         const inEmergency =
           !hasSurge &&
-          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 12) &&
+          !(tsd.tSlots > 0 && holes <= 2 && curHeight < 13) &&
           (curHeight >= 14 || (curHoles >= 4 && curHeight >= 10 && b2b < 3) || curHoles >= 5);
 
         if (shouldRelease) {
           const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
           let adj = 0;
           if (tspin === 2 && linesCleared >= 2) {
-            adj += (linesCleared === 3 ? 128 : 104) + 16;
+            adj += (linesCleared === 3 ? 132 : 108) + 16;
           } else if (tspin === 2 && linesCleared === 1) {
-            adj += 58;
+            adj += 62;
           } else if (tspin === 1 && linesCleared >= 1) {
-            adj += linesCleared >= 2 ? 44 : 32;
+            adj += linesCleared >= 2 ? 52 : 40;
           } else if (linesCleared === 4) {
-            adj += 86;
+            adj += 88;
           } else if (linesCleared > 0 && !isB2bClear) {
-            adj += surgeLines * 13.5 + linesCleared * 22;
+            adj += surgeLines * 14 + linesCleared * 24;
+          }
+          if (linesCleared > 0 && combo > 0) {
+            adj += Math.min(8, combo) * 9;
           }
           if (prevHoles >= 0) {
-            if (holes < curHoles) adj += (curHoles - holes) * 22;
+            if (holes < curHoles) adj += (curHoles - holes) * 24;
             else if (holes > curHoles && tsd.tSlots === 0) adj -= (holes - curHoles) * 18;
           }
           if (coveredBlocks > 0) adj -= coveredBlocks * 1.4;
@@ -1086,8 +1090,11 @@
             adj += 80 + (b2b > 0 ? 16 : 0);
           }
           adj += linesCleared * (curHeight >= 14 ? 24 : 15);
+          if (linesCleared > 0 && combo > 0) {
+            adj += Math.min(8, combo) * 9;
+          }
           if (b2b >= 3 && curHeight < 13 && linesCleared > 0 && linesCleared < 4 && tspin === 0) {
-            adj -= 20;
+            adj -= 24;
           }
           if (prevHoles >= 0) {
             if (holes < curHoles) adj += (curHoles - holes) * 24;
@@ -1100,25 +1107,29 @@
           return adj;
         }
 
-        const b2bBoost = Math.min(6, b2b) * 5;
+        const b2bBoost = Math.min(10, b2b) * 5;
         const rushSurge = b2b === 4 ? 24 : 0;
+        const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
         let adj = 0;
         if (tspin === 2 && linesCleared >= 2) {
-          adj += (linesCleared === 3 ? 146 : 122) + b2bBoost + rushSurge;
+          adj += (linesCleared === 3 ? 150 : 124) + b2bBoost + rushSurge;
         } else if (tspin === 2 && linesCleared === 1) {
-          adj += 70 + b2bBoost + rushSurge * 0.8;
+          adj += 78 + b2bBoost + rushSurge * 0.8;
         } else if (tspin === 1 && linesCleared >= 1) {
-          adj += (linesCleared >= 2 ? 52 : 42) + (b2b >= 2 ? 16 : 0);
+          adj += (linesCleared >= 2 ? 64 : 52) + (b2b > 0 ? 22 : 10);
         } else if (linesCleared === 4) {
-          adj += 112 + b2bBoost + rushSurge;
+          adj += 116 + b2bBoost + rushSurge;
         } else if (linesCleared > 0) {
           if (b2b > 0) {
-            adj -= 84 + Math.min(6, b2b) * 10 + linesCleared * 6;
+            adj -= 135 + Math.min(10, b2b) * 12 + linesCleared * 8;
           } else if (holes <= 2 && maxHeight < 12) {
-            adj -= 28 + linesCleared * 4;
+            adj -= 42 + linesCleared * 6;
           } else {
-            adj -= 10;
+            adj -= 12;
           }
+        }
+        if (isB2bClear && combo > 0) {
+          adj += Math.min(6, combo) * 6;
         }
 
         if (holes <= 1 && curHeight < 12) {
