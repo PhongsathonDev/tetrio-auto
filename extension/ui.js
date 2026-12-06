@@ -332,7 +332,7 @@
     '    <div class="stat"><b class="lines">0</b><span>lns</span></div>',
     '    <div class="stat"><b class="time">0:00</b><span>time</span></div>',
     "  </div>",
-    '  <div class="note">Alt+M mode · Alt+[/] speed · net &ge;34 ms</div>',
+    '  <div class="note">Alt+M mode · Alt+[/] speed · Alt+L copy log</div>',
     "</div>"
   ].join("\n");
 
@@ -595,6 +595,17 @@
           e.stopImmediatePropagation();
           const dir = e.code === "BracketRight" ? 1 : -1;
           adjustSpeedStep(dir * 2);
+        } else if (e.code === "KeyL") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (typeof core.executor.exportLogs === "function") {
+            const txt = core.executor.exportLogs();
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+              navigator.clipboard.writeText(txt).catch(() => {});
+            }
+            bot.status = "log copied";
+            updatePanel();
+          }
         }
       },
       true

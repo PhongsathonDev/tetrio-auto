@@ -247,8 +247,78 @@
     lastRetry: 0,
     lastReselect: 0,
     status: "idle",
-    lastError: null
+    lastError: null,
+    sessionLog: null
   };
+
+  const LOG_LS_KEY = "__tetrio_auto_logs_v1";
+  const MAX_SESSION_LOGS = 15;
+  const sessionLogs = (() => {
+    try {
+      const raw = localStorage.getItem(LOG_LS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(-MAX_SESSION_LOGS) : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  function saveSessionLogs() {
+    try {
+      localStorage.setItem(LOG_LS_KEY, JSON.stringify(sessionLogs.slice(-MAX_SESSION_LOGS)));
+    } catch {}
+  }
+
+  function newSessionLog() {
+    return {
+      startedAt: new Date().toISOString(),
+      strategy: settings.strategy,
+      mode: settings.mode,
+      style: settings.mode === "human" ? settings.humanStyle : null,
+      speedMs: settings.speedMs,
+      pieces: 0,
+      lines: 0,
+      holds: 0,
+      dasCount: 0,
+      quads: 0,
+      tsd: 0,
+      tss: 0,
+      tst: 0,
+      minis: 0,
+      singles: 0,
+      doubles: 0,
+      triples: 0,
+      maxB2B: 0,
+      maxCombo: 0,
+      replanCount: 0,
+      stallResets: 0,
+      b2bBreaks: []
+    };
+  }
+
+  function finalizeSessionLog(now) {
+    const log = bot.sessionLog;
+    if (!log || log.pieces < 5) {
+      bot.sessionLog = null;
+      return null;
+    }
+    const sec = bot.firstAt > 0 ? Math.max(0.1, (now - bot.firstAt) / 1000) : 0;
+    log.durationSec = Math.round(sec * 10) / 10;
+    log.pps = sec > 0 ? Math.round((log.pieces / sec) * 100) / 100 : 0;
+    log.lpm = sec > 0 ? Math.round(((log.lines / sec) * 60) * 10) / 10 : 0;
+    log.replanCount = bot.replanCount;
+    log.stallResets = bot.stallResets;
+    sessionLogs.push(log);
+    if (sessionLogs.length > MAX_SESSION_LOGS) {
+      sessionLogs.splice(0, sessionLogs.length - MAX_SESSION_LOGS);
+    }
+    saveSessionLogs();
+    bot.sessionLog = null;
+    try {
+      console.info("[TETR.IO Auto] Session summary:", log);
+    } catch {}
+    return log;
+  }
 
   function releaseSoftDrop() {
     const wasHeld = bot.softDropHeld;
@@ -302,6 +372,7 @@
     bot.moveHeldMoved = false;
     bot.moveHeldReleaseAt = 0;
     bot.lastKeyAt = now;
+    if (bot.sessionLog) bot.sessionLog.dasCount++;
     return true;
   }
 
@@ -416,6 +487,7 @@
     bot.moveHeldMoved = false;
     bot.moveHeldReleaseAt = 0;
     bot.lastKeyAt = now;
+    if (bot.sessionLog) bot.sessionLog.dasCount++;
     return true;
   }
 
@@ -521,6 +593,8 @@
     const totalLines = S.stats ? S.stats.lines : 0;
     if (serial !== bot.serial) {
       if (bot.serial === -1 || serial < bot.serial) {
+        finalizeSessionLog(now);
+        bot.sessionLog = newSessionLog();
         bot.firstAt = now;
         bot.pieces = 0;
         bot.combo = 0;
@@ -531,15 +605,45 @@
         bot.lastY = null;
         bot.lastYSerial = -1;
       } else {
+        if (!bot.sessionLog) bot.sessionLog = newSessionLog();
+        const log = bot.sessionLog;
         const cleared = Math.max(0, totalLines - bot.prevLines);
+        const prevB2B = bot.b2b;
         bot.prevLines = totalLines;
+        log.pieces++;
+        log.lines += cleared;
         if (cleared > 0) {
           bot.combo++;
-          if (cleared === 4 || (bot.plan && bot.plan.tspin)) {
+          if (bot.combo > log.maxCombo) log.maxCombo = bot.combo;
+          const tsLv = bot.plan ? bot.plan.tspinLv || 0 : 0;
+          if (tsLv === 2) {
+            if (cleared >= 3) log.tst++;
+            else if (cleared === 2) log.tsd++;
+            else log.tss++;
+            bot.b2b++;
+          } else if (tsLv === 1) {
+            log.minis++;
+            bot.b2b++;
+          } else if (cleared === 4) {
+            log.quads++;
             bot.b2b++;
           } else {
+            if (cleared === 1) log.singles++;
+            else if (cleared === 2) log.doubles++;
+            else if (cleared === 3) log.triples++;
+            if (prevB2B > 0 && log.b2bBreaks.length < 25) {
+              const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+              log.b2bBreaks.push({
+                piece: serial,
+                b2bBefore: prevB2B,
+                cleared,
+                maxH: m.maxHeight,
+                holes: m.holes
+              });
+            }
             bot.b2b = 0;
           }
+          if (bot.b2b > log.maxB2B) log.maxB2B = bot.b2b;
         } else {
           bot.combo = 0;
         }
@@ -851,6 +955,7 @@
         if (!send(game, ["hold"], isHuman)) return;
         bot.lastKeyAt = now;
         bot.holdUsed = serial;
+        if (bot.sessionLog) bot.sessionLog.holds++;
         bot.moveStreak = 0;
         bot.moveDir = 0;
         bot.status = "hold";
@@ -1001,6 +1106,7 @@
           if (!send(game, ["hold"], isHuman)) return;
           bot.lastKeyAt = now;
           bot.holdUsed = serial;
+          if (bot.sessionLog) bot.sessionLog.holds++;
           bot.moveStreak = 0;
           bot.moveDir = 0;
           bot.status = "hold";
@@ -1555,18 +1661,40 @@
   function stopBot() {
     bot.on = false;
     bot.status = "stopped";
+    finalizeSessionLog(performance.now());
     resetPieceState();
     flushKeyups(performance.now(), true);
     resetInputClock();
     if (typeof core.onUiUpdate === "function") core.onUiUpdate();
   }
 
-  core.executor = { startBot, stopBot };
+  function getLogs() {
+    const out = sessionLogs.slice();
+    if (bot.sessionLog && bot.sessionLog.pieces > 0) {
+      out.push({ ...bot.sessionLog, active: true });
+    }
+    return out;
+  }
+
+  function exportLogs() {
+    return JSON.stringify(getLogs(), null, 2);
+  }
+
+  function clearLogs() {
+    sessionLogs.length = 0;
+    bot.sessionLog = null;
+    saveSessionLogs();
+  }
+
+  core.executor = { startBot, stopBot, getLogs, exportLogs, clearLogs };
 
   window.__TA_BOT = {
     bot,
     start: startBot,
     stop: stopBot,
+    getLogs,
+    exportLogs,
+    clearLogs,
     get settings() {
       return core.settings;
     },
