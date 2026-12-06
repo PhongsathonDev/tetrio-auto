@@ -749,10 +749,10 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, slots, _well_edge) = if args.max_h >= 16 {
+    let (tsd_adj, slots, _well_edge) = if args.max_h >= 17 {
         (0.0, 0, false)
     } else {
-        score_tsd_targets(args.board, args.holes, 0)
+        score_tsd_targets(args.board, args.holes, 1)
     };
     let has_surge = args.b2b >= 5;
     let surge_lines = if has_surge {
@@ -760,9 +760,9 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         0.0
     };
-    let should_release = has_surge && (ch_h >= 18 || ch >= 7 || args.holes >= 8);
+    let should_release = has_surge && (ch_h >= 19 || ch >= 8 || args.holes >= 9);
     let in_emergency =
-        !has_surge && !(slots > 0 && args.holes <= 3 && ch_h < 17) && (ch_h >= 18 || ch >= 7);
+        !has_surge && !(slots > 0 && args.holes <= 3 && ch_h < 18) && (ch_h >= 19 || ch >= 8);
 
     if should_release {
         let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
@@ -825,26 +825,29 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
     let rush_surge = if args.b2b == 4 { 24.0 } else { 0.0 };
     let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
     let mut adj = if args.tspin == 2 && args.lc >= 2 {
-        (if args.lc == 3 { 150.0 } else { 124.0 }) + b2b_boost + rush_surge
+        (if args.lc == 3 { 155.0 } else { 132.0 }) + b2b_boost + rush_surge
     } else if args.tspin == 2 && args.lc == 1 {
-        78.0 + b2b_boost + rush_surge * 0.8
+        92.0 + b2b_boost + rush_surge * 0.8
     } else if args.tspin == 1 && args.lc >= 1 {
-        (if args.lc >= 2 { 64.0 } else { 52.0 }) + if args.b2b > 0 { 22.0 } else { 10.0 }
+        (if args.lc >= 2 { 82.0 } else { 70.0 }) + if args.b2b > 0 { 28.0 } else { 14.0 }
     } else if args.lc == 4 {
-        116.0 + b2b_boost + rush_surge
+        118.0 + b2b_boost + rush_surge
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            -380.0
-        } else if args.combo >= 2 && (args.holes > 0 || ch_h >= 12) {
+            -450.0
+        } else if args.combo >= 2 && (args.holes > 0 || ch_h >= 13) {
             f64::from(args.combo.min(8)) * 10.0 + f64::from(args.lc) * 8.0
-        } else if args.holes <= 2 && args.max_h < 15 {
-            -(95.0 + f64::from(args.lc) * 10.0)
+        } else if args.holes <= 2 && args.max_h < 16 {
+            -(110.0 + f64::from(args.lc) * 10.0)
         } else {
-            -20.0
+            -25.0
         }
     } else {
         0.0
     };
+    if args.piece_upper == "T" && args.tspin == 0 && args.lc > 0 {
+        adj -= 65.0;
+    }
     if is_b2b_clear && args.combo > 0 {
         adj += 14.0 + f64::from(args.combo.min(8)) * 10.0;
     }
@@ -864,15 +867,17 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
     }
 
     let tsd_scale = if args.hold_upper == "T" || args.piece_upper == "T" {
-        if args.holes <= 1 { 0.90 } else { 0.56 }
+        if args.holes <= 1 { 1.22 } else { 0.72 }
     } else if args.holes == 0 {
-        0.54
+        0.95
+    } else if args.holes <= 2 {
+        0.55
     } else {
-        0.30
+        0.32
     };
     adj += tsd_adj * tsd_scale;
     if slots > 0 && args.holes <= 1 && args.hold_upper == "T" {
-        adj += 22.0;
+        adj += 26.0;
     }
     adj
 }

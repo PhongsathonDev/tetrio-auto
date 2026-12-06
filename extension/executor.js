@@ -683,13 +683,13 @@
             if (prevB2B > 0) {
               isB2bBreak = true;
               if (log.b2bBreaks.length < 25) {
-                const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+                const m = S.board ? boardMetrics(S.board) : { stackHeight: 0, holes: 0 };
                 log.b2bBreaks.push({
                   piece: serial,
                   type: lastPlan ? lastPlan.type : null,
                   b2bBefore: prevB2B,
                   cleared,
-                  maxH: m.maxHeight,
+                  maxH: m.stackHeight,
                   holes: m.holes,
                   webBtb: web ? web.btb : null
                 });
@@ -699,7 +699,7 @@
           }
           if (bot.b2b > log.maxB2B) log.maxB2B = bot.b2b;
           if (log.events.length < 60) {
-            const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+            const m = S.board ? boardMetrics(S.board) : { stackHeight: 0, holes: 0 };
             log.events.push({
               piece: serial,
               type: lastPlan ? lastPlan.type : null,
@@ -715,13 +715,13 @@
               web: web
                 ? { btb: web.btb, combo: web.combo, sent: web.sent, faults: web.finesseFaults }
                 : null,
-              maxH: m.maxHeight,
+              maxH: m.stackHeight,
               holes: m.holes
             });
           }
         } else {
           if (prevCombo >= 2 && log.events.length < 60) {
-            const m = S.board ? boardMetrics(S.board) : { maxHeight: 0, holes: 0 };
+            const m = S.board ? boardMetrics(S.board) : { stackHeight: 0, holes: 0 };
             log.events.push({
               piece: serial,
               type: lastPlan ? lastPlan.type : null,
@@ -731,7 +731,7 @@
               web: web
                 ? { btb: web.btb, combo: web.combo, sent: web.sent, faults: web.finesseFaults }
                 : null,
-              maxH: m.maxHeight,
+              maxH: m.stackHeight,
               holes: m.holes
             });
           }
