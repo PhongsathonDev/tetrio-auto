@@ -928,7 +928,18 @@
     return best;
   }
 
-  function eval2PlyOr3Ply(game, board, p2, p3, strategy, stateCtx, highGFall, beam2) {
+  function eval2PlyOr3Ply(
+    game,
+    board,
+    p2,
+    p3,
+    strategy,
+    stateCtx,
+    highGFall,
+    beam2,
+    p4 = null,
+    beam3 = 0
+  ) {
     if (beam2 <= 0 || highGFall || !p3) {
       return best1PlyScore(game, board, p2, strategy, stateCtx, highGFall);
     }
@@ -966,21 +977,18 @@
       const nc2 = lc2 > 0 ? baseCombo + 1 : 0;
       const nb2 =
         lc2 > 0 ? (lc2 === 4 || c2.tspinLv > 0 ? baseB2b + 1 : 0) : baseB2b;
-      const s3 = best1PlyScore(
-        game,
-        c2.nextBoard,
-        p3,
-        strategy,
-        {
-          combo: nc2,
-          b2b: nb2,
-          allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
-          piecesPlaced: nextPiecesPlaced,
-          holdUpper
-        },
-        null
-      );
-      const combined = 0.72 * c2.score1 + 0.28 * s3;
+      const s3Ctx = {
+        combo: nc2,
+        b2b: nb2,
+        allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
+        piecesPlaced: nextPiecesPlaced,
+        holdUpper
+      };
+      const s3 =
+        beam3 > 0 && p4
+          ? eval2PlyOr3Ply(game, c2.nextBoard, p3, p4, strategy, s3Ctx, null, beam3, null, 0)
+          : best1PlyScore(game, c2.nextBoard, p3, strategy, s3Ctx, null);
+      const combined = 0.7 * c2.score1 + 0.3 * s3;
       if (combined > best) best = combined;
     }
     return best;
@@ -1083,13 +1091,26 @@
 
       let beam3Cap = 0;
       let beam2 = 0;
-      if (!highGFall && baseBeam >= 5 && (!isHoldEval || strategy === "allclear")) {
+      let beam4Cap = 0;
+      let beam3 = 0;
+      if (
+        !highGFall &&
+        baseBeam >= 5 &&
+        (!isHoldEval || strategy === "allclear" || strategy === "b2bcombo")
+      ) {
         if (strategy === "allclear" && stackHeight <= 6) {
           beam3Cap = Math.min(limit, isHoldEval ? 4 : 7);
           beam2 = isHoldEval ? 2 : 4;
         } else if (strategy === "b2bcombo") {
-          beam3Cap = Math.min(limit, 8);
-          beam2 = 4;
+          if (isHoldEval) {
+            beam3Cap = Math.min(limit, 4);
+            beam2 = 2;
+          } else {
+            beam3Cap = Math.min(limit, 8);
+            beam2 = 4;
+            beam4Cap = Math.min(limit, 4);
+            beam3 = 2;
+          }
         } else {
           beam3Cap = Math.min(limit, Math.min(baseBeam, 6));
           beam2 = 3;
@@ -1103,6 +1124,7 @@
         const nextB2b =
           cleared > 0 ? (cleared === 4 || c1.tspinLv > 0 ? baseB2b + 1 : 0) : baseB2b;
         const b2 = i < beam3Cap ? beam2 : 0;
+        const b3 = i < beam4Cap ? beam3 : 0;
         const nextBest = eval2PlyOr3Ply(
           game,
           c1.nextBoard,
@@ -1117,7 +1139,9 @@
             holdUpper: baseHold
           },
           highGFall,
-          b2
+          b2,
+          next3Type,
+          b3
         );
         let best2Ply = nextBest;
         if (altNextType && i < altBeamCap) {
@@ -1224,7 +1248,18 @@
     return best;
   }
 
-  function eval2PlyOr3Ply(game, board, p2, p3, strategy, stateCtx, highGFall, beam2) {
+  function eval2PlyOr3Ply(
+    game,
+    board,
+    p2,
+    p3,
+    strategy,
+    stateCtx,
+    highGFall,
+    beam2,
+    p4 = null,
+    beam3 = 0
+  ) {
     if (beam2 <= 0 || highGFall || !p3) {
       return best1PlyScore(game, board, p2, strategy, stateCtx, highGFall);
     }
@@ -1262,21 +1297,18 @@
       const nc2 = lc2 > 0 ? baseCombo + 1 : 0;
       const nb2 =
         lc2 > 0 ? (lc2 === 4 || c2.tspinLv > 0 ? baseB2b + 1 : 0) : baseB2b;
-      const s3 = best1PlyScore(
-        game,
-        c2.nextBoard,
-        p3,
-        strategy,
-        {
-          combo: nc2,
-          b2b: nb2,
-          allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
-          piecesPlaced: nextPiecesPlaced,
-          holdUpper
-        },
-        null
-      );
-      const combined = 0.72 * c2.score1 + 0.28 * s3;
+      const s3Ctx = {
+        combo: nc2,
+        b2b: nb2,
+        allowTSpin: stateCtx ? stateCtx.allowTSpin : undefined,
+        piecesPlaced: nextPiecesPlaced,
+        holdUpper
+      };
+      const s3 =
+        beam3 > 0 && p4
+          ? eval2PlyOr3Ply(game, c2.nextBoard, p3, p4, strategy, s3Ctx, null, beam3, null, 0)
+          : best1PlyScore(game, c2.nextBoard, p3, strategy, s3Ctx, null);
+      const combined = 0.7 * c2.score1 + 0.3 * s3;
       if (combined > best) best = combined;
     }
     return best;

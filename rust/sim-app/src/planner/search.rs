@@ -951,6 +951,7 @@ fn eval_2ply_or_3ply(
     board: &BitBoard,
     p2: Piece,
     p3: Option<Piece>,
+    p4: Option<Piece>,
     strat: StrategyKind,
     allow_ts: bool,
     combo: i32,
@@ -959,6 +960,7 @@ fn eval_2ply_or_3ply(
     hold: &str,
     high_g_fall: Option<(i32, bool)>,
     beam2: usize,
+    beam3: usize,
 ) -> f64 {
     if beam2 == 0 || high_g_fall.is_some() {
         return best_1ply_score(
@@ -1018,18 +1020,36 @@ fn eval_2ply_or_3ply(
         } else {
             b2b
         };
-        let s3 = best_1ply_score(
-            &c2.next_board,
-            p3_piece,
-            strat,
-            allow_ts,
-            nc2,
-            nb2,
-            next_pp,
-            hold,
-            None,
-        );
-        let combined = 0.72 * c2.score1 + 0.28 * s3;
+        let s3 = if beam3 > 0 && p4.is_some() {
+            eval_2ply_or_3ply(
+                &c2.next_board,
+                p3_piece,
+                p4,
+                None,
+                strat,
+                allow_ts,
+                nc2,
+                nb2,
+                next_pp,
+                hold,
+                None,
+                beam3,
+                0,
+            )
+        } else {
+            best_1ply_score(
+                &c2.next_board,
+                p3_piece,
+                strat,
+                allow_ts,
+                nc2,
+                nb2,
+                next_pp,
+                hold,
+                None,
+            )
+        };
+        let combined = 0.70 * c2.score1 + 0.30 * s3;
         if combined > best {
             best = combined;
         }
@@ -1363,20 +1383,26 @@ pub fn choose_placement_traced(
         };
         let limit = beam.min(all.len());
 
-        let (beam3_cap, beam2) = if high_g_fall.is_some()
+        let (beam3_cap, beam2, beam4_cap, beam3) = if high_g_fall.is_some()
             || base_beam < 5
-            || (is_hold_eval && strat != StrategyKind::AllClear)
+            || (is_hold_eval && strat != StrategyKind::AllClear && strat != StrategyKind::B2bCombo)
         {
-            (0, 0)
+            (0, 0, 0, 0)
         } else if strat == StrategyKind::AllClear && stack_height <= 6 {
             (
                 limit.min(if is_hold_eval { 4 } else { 7 }),
                 if is_hold_eval { 2 } else { 4 },
+                0,
+                0,
             )
         } else if strat == StrategyKind::B2bCombo {
-            (limit.min(8), 4)
+            if is_hold_eval {
+                (limit.min(4), 2, 0, 0)
+            } else {
+                (limit.min(8), 4, limit.min(4), 2)
+            }
         } else {
-            (limit.min(base_beam.min(6)), 3)
+            (limit.min(base_beam.min(6)), 3, 0, 0)
         };
 
         for (i, c1) in all.iter_mut().take(limit).enumerate() {
@@ -1392,10 +1418,12 @@ pub fn choose_placement_traced(
                 b2b
             };
             let b2 = if i < beam3_cap { beam2 } else { 0 };
+            let b3 = if i < beam4_cap { beam3 } else { 0 };
             let mut best_2ply = eval_2ply_or_3ply(
                 &c1.next_board,
                 next_piece,
                 next_next_type,
+                next3_type,
                 strat,
                 allow_tspin,
                 next_combo,
@@ -1404,6 +1432,7 @@ pub fn choose_placement_traced(
                 base_hold,
                 high_g_fall,
                 b2,
+                b3,
             );
             if let Some(ap) = alt_next
                 && i < alt_cap
@@ -1412,6 +1441,7 @@ pub fn choose_placement_traced(
                     &c1.next_board,
                     ap,
                     alt_n3,
+                    None,
                     strat,
                     allow_tspin,
                     next_combo,
@@ -1420,6 +1450,7 @@ pub fn choose_placement_traced(
                     alt_hold,
                     high_g_fall,
                     b2,
+                    0,
                 ) - alt_pen;
                 if ab > best_2ply {
                     best_2ply = ab;
