@@ -173,6 +173,37 @@ pub struct SpawnSnapshot {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InputEventTrace {
+    pub t_ms: f64,
+    pub frame: u64,
+    pub subframe: f64,
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub key: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dwell_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_ms: Option<f64>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InputHygieneDigest {
+    pub same_frame_down_up: usize,
+    pub short_dwell: usize,
+    pub short_gap: usize,
+    pub double_down: usize,
+    pub orphan_up: usize,
+    pub backward_subframe: usize,
+    pub min_dwell_ms: Option<f64>,
+    pub avg_dwell_ms: Option<f64>,
+    pub min_gap_ms: Option<f64>,
+    pub avg_gap_ms: Option<f64>,
+    pub anomaly_pieces: Vec<i32>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MoveTrace {
     pub piece_index: i32,
     pub spawn_at_ms: f64,
@@ -196,6 +227,7 @@ pub struct MoveTrace {
     pub actual_y: i32,
     pub used_hold: bool,
     pub keys: Vec<String>,
+    pub input_events: Vec<InputEventTrace>,
     pub key_count: usize,
     pub exec_faults: i32,
     pub finesse_faults: i32,
@@ -236,6 +268,7 @@ pub struct AnomalyDigest {
     pub high_stack: Vec<i32>,
     pub exec_faults: Vec<i32>,
     pub replans: Vec<i32>,
+    pub input_hygiene: InputHygieneDigest,
 }
 
 impl AnomalyDigest {
@@ -244,7 +277,12 @@ impl AnomalyDigest {
             total_moves: moves.len(),
             ..Default::default()
         };
+        let mut dwell_sum = 0.0;
+        let mut dwell_cnt = 0usize;
+        let mut gap_sum = 0.0;
+        let mut gap_cnt = 0usize;
         for m in moves {
+            let mut has_hygiene_anomaly = false;
             for f in &m.flags {
                 match f.as_str() {
                     "MISDROP_MISMATCH" => d.mismatches.push(m.piece_index),
@@ -255,9 +293,57 @@ impl AnomalyDigest {
                     "HIGH_STACK" => d.high_stack.push(m.piece_index),
                     "EXEC_FAULT" => d.exec_faults.push(m.piece_index),
                     "REPLAN" => d.replans.push(m.piece_index),
+                    "INPUT_SAME_FRAME_DOWN_UP" => {
+                        d.input_hygiene.same_frame_down_up += 1;
+                        has_hygiene_anomaly = true;
+                    }
+                    "INPUT_SHORT_DWELL" => {
+                        d.input_hygiene.short_dwell += 1;
+                        has_hygiene_anomaly = true;
+                    }
+                    "INPUT_SHORT_GAP" => {
+                        d.input_hygiene.short_gap += 1;
+                        has_hygiene_anomaly = true;
+                    }
+                    "INPUT_DOUBLE_DOWN" => {
+                        d.input_hygiene.double_down += 1;
+                        has_hygiene_anomaly = true;
+                    }
+                    "INPUT_ORPHAN_UP" => {
+                        d.input_hygiene.orphan_up += 1;
+                        has_hygiene_anomaly = true;
+                    }
+                    "INPUT_BACKWARD_SUBFRAME" => {
+                        d.input_hygiene.backward_subframe += 1;
+                        has_hygiene_anomaly = true;
+                    }
                     _ => {}
                 }
             }
+            if has_hygiene_anomaly && d.input_hygiene.anomaly_pieces.len() < 30 {
+                d.input_hygiene.anomaly_pieces.push(m.piece_index);
+            }
+            for ev in &m.input_events {
+                if let Some(dw) = ev.dwell_ms {
+                    dwell_sum += dw;
+                    dwell_cnt += 1;
+                    d.input_hygiene.min_dwell_ms =
+                        Some(d.input_hygiene.min_dwell_ms.map_or(dw, |cur| cur.min(dw)));
+                }
+                if let Some(gp) = ev.gap_ms {
+                    gap_sum += gp;
+                    gap_cnt += 1;
+                    d.input_hygiene.min_gap_ms =
+                        Some(d.input_hygiene.min_gap_ms.map_or(gp, |cur| cur.min(gp)));
+                }
+            }
+        }
+        if dwell_cnt > 0 {
+            d.input_hygiene.avg_dwell_ms =
+                Some(((dwell_sum / dwell_cnt as f64) * 100.0).round() / 100.0);
+        }
+        if gap_cnt > 0 {
+            d.input_hygiene.avg_gap_ms = Some(((gap_sum / gap_cnt as f64) * 100.0).round() / 100.0);
         }
         d
     }
@@ -377,12 +463,19 @@ pub struct TetrioSimEngine {
     pub events: Vec<InputEvent>,
     pub delayed_events: Vec<DelayedEvent>,
     pub now_ms: f64,
+    pub sim_frame: u64,
     pub record_telemetry: bool,
     pub telemetry: Vec<MoveTrace>,
     pub pending_plan_trace: Option<PlanTrace>,
     pub spawn_snapshot: Option<SpawnSnapshot>,
     pub last_garbage_flushed: i32,
     pub last_lines_cancelled: i32,
+    pub piece_input_events: Vec<InputEventTrace>,
+    pub piece_hygiene_flags: Vec<&'static str>,
+    input_downs: [Option<(u64, f64)>; 8],
+    input_last_up: [Option<f64>; 8],
+    prev_input_frame: Option<u64>,
+    prev_input_sub: f64,
 }
 
 impl TetrioSimEngine {
@@ -463,12 +556,19 @@ impl TetrioSimEngine {
             events: Vec::with_capacity(16),
             delayed_events: Vec::new(),
             now_ms: 0.0,
+            sim_frame: 0,
             record_telemetry: opts.record_telemetry,
             telemetry: Vec::new(),
             pending_plan_trace: None,
             spawn_snapshot: None,
             last_garbage_flushed: 0,
             last_lines_cancelled: 0,
+            piece_input_events: Vec::new(),
+            piece_hygiene_flags: Vec::new(),
+            input_downs: [None; 8],
+            input_last_up: [None; 8],
+            prev_input_frame: None,
+            prev_input_sub: -1.0,
         };
         eng.refill_bag();
         eng.spawn_next();
@@ -550,6 +650,7 @@ impl TetrioSimEngine {
                     actual_y: iy as i32,
                     used_hold: false,
                     keys: Vec::new(),
+                    input_events: Vec::new(),
                     key_count: 0,
                     exec_faults: 0,
                     finesse_faults: 0,
@@ -760,6 +861,66 @@ impl TetrioSimEngine {
     }
 
     pub fn push_input(&mut self, keydown: bool, key: Key, subframe: f64) {
+        if self.record_telemetry {
+            let frame = self.sim_frame;
+            let frame_ms = 1000.0 / 60.0;
+            let t_ms = ((self.now_ms + subframe * frame_ms) * 100.0).round() / 100.0;
+            let exact = frame as f64 + subframe;
+            if self.prev_input_frame == Some(frame) && subframe < self.prev_input_sub - 1e-6 {
+                self.push_hygiene_flag("INPUT_BACKWARD_SUBFRAME");
+            }
+            self.prev_input_frame = Some(frame);
+            self.prev_input_sub = subframe;
+
+            let kidx = key as usize;
+            let mut dwell_ms = None;
+            let mut gap_ms = None;
+            if keydown {
+                if self.input_downs[kidx].is_some() {
+                    self.push_hygiene_flag("INPUT_DOUBLE_DOWN");
+                }
+                if let Some(prev_up_exact) = self.input_last_up[kidx] {
+                    let g = ((exact - prev_up_exact) * frame_ms * 100.0).round() / 100.0;
+                    gap_ms = Some(g);
+                    if g < 16.0 {
+                        self.push_hygiene_flag("INPUT_SHORT_GAP");
+                    }
+                }
+                self.input_downs[kidx] = Some((frame, exact));
+            } else if let Some((down_frame, down_exact)) = self.input_downs[kidx].take() {
+                let d = ((exact - down_exact) * frame_ms * 100.0).round() / 100.0;
+                dwell_ms = Some(d);
+                if frame == down_frame {
+                    self.push_hygiene_flag("INPUT_SAME_FRAME_DOWN_UP");
+                } else if d < 16.0 {
+                    self.push_hygiene_flag("INPUT_SHORT_DWELL");
+                }
+                self.input_last_up[kidx] = Some(exact);
+            } else {
+                self.push_hygiene_flag("INPUT_ORPHAN_UP");
+                self.input_last_up[kidx] = Some(exact);
+            }
+
+            let key_str = match key {
+                Key::MoveLeft => "moveLeft",
+                Key::MoveRight => "moveRight",
+                Key::RotateCW => "rotateCW",
+                Key::RotateCCW => "rotateCCW",
+                Key::Rotate180 => "rotate180",
+                Key::SoftDrop => "softDrop",
+                Key::HardDrop => "hardDrop",
+                Key::Hold => "hold",
+            };
+            self.piece_input_events.push(InputEventTrace {
+                t_ms,
+                frame,
+                subframe: (subframe * 100.0).round() / 100.0,
+                kind: if keydown { "down" } else { "up" },
+                key: key_str,
+                dwell_ms,
+                gap_ms,
+            });
+        }
         let ev = InputEvent {
             keydown,
             key,
@@ -772,6 +933,12 @@ impl TetrioSimEngine {
             });
         } else {
             self.events.push(ev);
+        }
+    }
+
+    fn push_hygiene_flag(&mut self, flag: &'static str) {
+        if !self.piece_hygiene_flags.contains(&flag) {
+            self.piece_hygiene_flags.push(flag);
         }
     }
 
@@ -1166,6 +1333,8 @@ impl TetrioSimEngine {
         }
 
         self.piece_keys.clear();
+        self.piece_input_events.clear();
+        self.piece_hygiene_flags.clear();
         self.used_hold_on_piece = false;
         self.used_soft_drop_on_piece = false;
         self.falling = None;
@@ -1261,6 +1430,9 @@ impl TetrioSimEngine {
         if game_over_reason.is_some() {
             flags.push("GAME_OVER".into());
         }
+        for &hf in &self.piece_hygiene_flags {
+            flags.push(hf.to_string());
+        }
 
         let keys: Vec<String> = self
             .piece_keys
@@ -1322,6 +1494,7 @@ impl TetrioSimEngine {
             actual_y: ly,
             used_hold: self.used_hold_on_piece,
             keys,
+            input_events: std::mem::take(&mut self.piece_input_events),
             key_count,
             exec_faults,
             finesse_faults,
@@ -1385,6 +1558,7 @@ impl TetrioSimEngine {
 
     pub fn step_frame(&mut self, now_ms: f64) {
         self.now_ms = now_ms;
+        self.sim_frame += 1;
         if !self.playing || self.pause {
             return;
         }

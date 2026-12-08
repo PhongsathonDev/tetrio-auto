@@ -112,6 +112,27 @@ class TetrioSimEngine {
     this._lastGarbageFlushed = 0;
     this._lastLinesCancelled = 0;
     this._pieceKeys = [];
+    this._pieceInputEvents = [];
+    this._pieceHygieneFlags = new Set();
+    this._inputAudit = {
+      downs: new Map(),
+      lastUp: new Map(),
+      prevFrame: -1,
+      prevSub: -1,
+      sameFrameDownUp: 0,
+      shortDwell: 0,
+      shortGap: 0,
+      doubleDown: 0,
+      orphanUp: 0,
+      backwardSubframe: 0,
+      dwellSumMs: 0,
+      dwellCount: 0,
+      minDwellMs: null,
+      gapSumMs: 0,
+      gapCount: 0,
+      minGapMs: null,
+      anomalyPieces: []
+    };
     this._pieceHeightSum = 0;
     this._pieceHoleSum = 0;
     this._maxStackHeight = 0;
@@ -207,6 +228,7 @@ class TetrioSimEngine {
             actualY: iy,
             usedHold: false,
             keys: [],
+            inputEvents: [],
             keyCount: 0,
             execFaults: 0,
             finesseFaults: 0,
@@ -419,7 +441,70 @@ class TetrioSimEngine {
   }
 
   pushInput(kind, payload) {
-    const ev = { kind, key: payload.key, subframe: payload.subframe || 0 };
+    const sub = payload.subframe || 0;
+    const ev = { kind, key: payload.key, subframe: sub };
+    if (this.recordTelemetry) {
+      const frame = this.simFrame;
+      const frameMs = 1000 / 60;
+      const tMs = Math.round((this.nowMs + sub * frameMs) * 100) / 100;
+      const exact = frame + sub;
+      const aud = this._inputAudit;
+      if (frame === aud.prevFrame && sub < aud.prevSub - 1e-6) {
+        aud.backwardSubframe++;
+        this._pieceHygieneFlags.add("INPUT_BACKWARD_SUBFRAME");
+      }
+      aud.prevFrame = frame;
+      aud.prevSub = sub;
+
+      const rec = {
+        tMs,
+        frame,
+        subframe: Math.round(sub * 100) / 100,
+        type: kind === "keydown" ? "down" : "up",
+        key: payload.key
+      };
+      if (kind === "keydown") {
+        if (aud.downs.has(payload.key)) {
+          aud.doubleDown++;
+          this._pieceHygieneFlags.add("INPUT_DOUBLE_DOWN");
+        }
+        const prevUpExact = aud.lastUp.get(payload.key);
+        if (prevUpExact != null) {
+          const gapMs = Math.round((exact - prevUpExact) * frameMs * 100) / 100;
+          rec.gapMs = gapMs;
+          aud.gapSumMs += gapMs;
+          aud.gapCount++;
+          if (aud.minGapMs == null || gapMs < aud.minGapMs) aud.minGapMs = gapMs;
+          if (gapMs < 16.0) {
+            aud.shortGap++;
+            this._pieceHygieneFlags.add("INPUT_SHORT_GAP");
+          }
+        }
+        aud.downs.set(payload.key, { frame, exact, tMs });
+      } else if (kind === "keyup") {
+        const d = aud.downs.get(payload.key);
+        if (!d) {
+          aud.orphanUp++;
+          this._pieceHygieneFlags.add("INPUT_ORPHAN_UP");
+        } else {
+          aud.downs.delete(payload.key);
+          const dwellMs = Math.round((exact - d.exact) * frameMs * 100) / 100;
+          rec.dwellMs = dwellMs;
+          aud.dwellSumMs += dwellMs;
+          aud.dwellCount++;
+          if (aud.minDwellMs == null || dwellMs < aud.minDwellMs) aud.minDwellMs = dwellMs;
+          if (frame === d.frame) {
+            aud.sameFrameDownUp++;
+            this._pieceHygieneFlags.add("INPUT_SAME_FRAME_DOWN_UP");
+          } else if (dwellMs < 16.0) {
+            aud.shortDwell++;
+            this._pieceHygieneFlags.add("INPUT_SHORT_DWELL");
+          }
+        }
+        aud.lastUp.set(payload.key, exact);
+      }
+      this._pieceInputEvents.push(rec);
+    }
     if (this.netType === "socket" && this.socketLatencyMs > 0) {
       this._delayedEvents.push({ at: this.nowMs + this.socketLatencyMs, ev });
     } else {
@@ -747,6 +832,8 @@ class TetrioSimEngine {
     }
 
     this._pieceKeys.length = 0;
+    this._pieceInputEvents.length = 0;
+    this._pieceHygieneFlags.clear();
     this._usedHoldOnPiece = false;
     this._usedSoftDropOnPiece = false;
 
@@ -834,6 +921,14 @@ class TetrioSimEngine {
     };
     const keys = this._pieceKeys.map((k) => keyMap[k] || k);
 
+    const inputEvents = this._pieceInputEvents.slice();
+    if (this._pieceHygieneFlags.size > 0) {
+      for (const hf of this._pieceHygieneFlags) flags.push(hf);
+      if (this._inputAudit.anomalyPieces.length < 30) {
+        this._inputAudit.anomalyPieces.push(this.stats.piecesplaced);
+      }
+    }
+
     const rec = {
       pieceIndex: this.stats.piecesplaced,
       spawnAtMs: snap ? snap.spawnAtMs : Math.round(this.nowMs * 100) / 100,
@@ -855,6 +950,7 @@ class TetrioSimEngine {
       actualY: ly,
       usedHold: this._usedHoldOnPiece,
       keys,
+      inputEvents,
       keyCount: keys.length,
       execFaults,
       finesseFaults,
@@ -892,7 +988,26 @@ class TetrioSimEngine {
       b2bBroken: [],
       highStack: [],
       execFaults: [],
-      replans: []
+      replans: [],
+      inputHygiene: {
+        sameFrameDownUp: this._inputAudit.sameFrameDownUp,
+        shortDwell: this._inputAudit.shortDwell,
+        shortGap: this._inputAudit.shortGap,
+        doubleDown: this._inputAudit.doubleDown,
+        orphanUp: this._inputAudit.orphanUp,
+        backwardSubframe: this._inputAudit.backwardSubframe,
+        minDwellMs: this._inputAudit.minDwellMs,
+        avgDwellMs:
+          this._inputAudit.dwellCount > 0
+            ? Math.round((this._inputAudit.dwellSumMs / this._inputAudit.dwellCount) * 100) / 100
+            : null,
+        minGapMs: this._inputAudit.minGapMs,
+        avgGapMs:
+          this._inputAudit.gapCount > 0
+            ? Math.round((this._inputAudit.gapSumMs / this._inputAudit.gapCount) * 100) / 100
+            : null,
+        anomalyPieces: this._inputAudit.anomalyPieces.slice()
+      }
     };
     for (let i = 0; i < this.telemetry.length; i++) {
       const m = this.telemetry[i];
