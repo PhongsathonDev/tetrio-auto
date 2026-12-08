@@ -752,24 +752,6 @@ impl TetrioSimEngine {
     }
 
     pub fn move_piece(&mut self, dx: i32) -> bool {
-        if self.falling.is_some() && self.move_held_dir != 0 {
-            let frame_dt = 1000.0 / 60.0;
-            self.move_hold_ms += frame_dt;
-            if self.move_hold_ms >= self.das_ms {
-                if self.arr_ms <= 0.0 {
-                    while self.move_piece(self.move_held_dir) {}
-                } else {
-                    self.arr_accum_ms += frame_dt;
-                    while self.arr_accum_ms >= self.arr_ms {
-                        self.arr_accum_ms -= self.arr_ms;
-                        if !self.move_piece(self.move_held_dir) {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
         let Some(p) = self.falling else {
             return false;
         };
@@ -788,24 +770,6 @@ impl TetrioSimEngine {
     }
 
     pub fn rotate_piece(&mut self, delta_r: i32) -> bool {
-        if self.falling.is_some() && self.move_held_dir != 0 {
-            let frame_dt = 1000.0 / 60.0;
-            self.move_hold_ms += frame_dt;
-            if self.move_hold_ms >= self.das_ms {
-                if self.arr_ms <= 0.0 {
-                    while self.move_piece(self.move_held_dir) {}
-                } else {
-                    self.arr_accum_ms += frame_dt;
-                    while self.arr_accum_ms >= self.arr_ms {
-                        self.arr_accum_ms -= self.arr_ms;
-                        if !self.move_piece(self.move_held_dir) {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
         let Some(p) = self.falling else {
             return false;
         };
@@ -960,24 +924,6 @@ impl TetrioSimEngine {
     }
 
     pub fn lock_piece(&mut self, hard_drop: bool) {
-        if self.falling.is_some() && self.move_held_dir != 0 {
-            let frame_dt = 1000.0 / 60.0;
-            self.move_hold_ms += frame_dt;
-            if self.move_hold_ms >= self.das_ms {
-                if self.arr_ms <= 0.0 {
-                    while self.move_piece(self.move_held_dir) {}
-                } else {
-                    self.arr_accum_ms += frame_dt;
-                    while self.arr_accum_ms >= self.arr_ms {
-                        self.arr_accum_ms -= self.arr_ms;
-                        if !self.move_piece(self.move_held_dir) {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
         let Some(p) = self.falling else {
             return;
         };
@@ -1369,24 +1315,6 @@ impl TetrioSimEngine {
     }
 
     pub fn do_hold(&mut self) {
-        if self.falling.is_some() && self.move_held_dir != 0 {
-            let frame_dt = 1000.0 / 60.0;
-            self.move_hold_ms += frame_dt;
-            if self.move_hold_ms >= self.das_ms {
-                if self.arr_ms <= 0.0 {
-                    while self.move_piece(self.move_held_dir) {}
-                } else {
-                    self.arr_accum_ms += frame_dt;
-                    while self.arr_accum_ms >= self.arr_ms {
-                        self.arr_accum_ms -= self.arr_ms;
-                        if !self.move_piece(self.move_held_dir) {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
         let Some(p) = self.falling else {
             return;
         };
