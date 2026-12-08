@@ -725,6 +725,28 @@ impl TetrioSimEngine {
         self.flush_pending_garbage(lines)
     }
 
+    /// Pushes `lines` un-clearable solid garbage rows (e.g., Quick Play Fatigue) from the bottom.
+    pub fn add_solid_garbage(&mut self, lines: i32) -> i32 {
+        if lines <= 0 {
+            return 0;
+        }
+        let mut overflowed = false;
+        for _ in 0..lines {
+            if self.board[0].iter().any(|&v| v != 0) {
+                overflowed = true;
+            }
+            self.board.copy_within(1..self.total_rows, 0);
+            self.board[self.total_rows - 1] = [b'#'; BOARD_W];
+        }
+        self.stats.garbage_received += lines;
+        if overflowed {
+            self.playing = false;
+            self.gameoverreason = Some("topout");
+            self.falling = None;
+        }
+        lines
+    }
+
     pub fn push_input(&mut self, keydown: bool, key: Key, subframe: f64) {
         let ev = InputEvent {
             keydown,
@@ -961,7 +983,7 @@ impl TetrioSimEngine {
         let mut garbage_cleared = 0;
         let mut dst = self.total_rows;
         for r in (0..self.total_rows).rev() {
-            if self.board[r].iter().all(|&v| v != 0) {
+            if self.board[r].iter().all(|&v| v != 0 && v != b'#') {
                 if self.board[r].contains(&b'g') {
                     garbage_cleared += 1;
                 }

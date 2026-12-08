@@ -391,6 +391,25 @@ class TetrioSimEngine {
     return this.flushPendingGarbage(lines);
   }
 
+  addSolidGarbage(lines) {
+    if (lines <= 0) return 0;
+    let overflowed = false;
+    for (let i = 0; i < lines; i++) {
+      const shifted = this.board.shift();
+      if (shifted && shifted.some((v) => !!v)) {
+        overflowed = true;
+      }
+      this.board.push(Array(this.width).fill("#"));
+    }
+    this.stats.garbageReceived += lines;
+    if (overflowed) {
+      this.playing = false;
+      this.gameoverreason = "topout";
+      this.falling = null;
+    }
+    return lines;
+  }
+
   pushInput(kind, payload) {
     const ev = { kind, key: payload.key, subframe: payload.subframe || 0 };
     if (this.netType === "socket" && this.socketLatencyMs > 0) {
@@ -584,7 +603,7 @@ class TetrioSimEngine {
     let cleared = 0;
     let garbageCleared = 0;
     for (let r = this.totalRows - 1; r >= 0; r--) {
-      if (this.board[r].every((v) => v)) {
+      if (this.board[r].every((v) => v && v !== "#")) {
         if (this.board[r].some((v) => v === "g")) garbageCleared++;
         this.board.splice(r, 1);
         this.board.unshift(Array(this.width).fill(0));

@@ -3,10 +3,12 @@
 mod bot;
 mod engine;
 mod planner;
+mod quickplay;
 mod rules;
 
 use bot::{BotCfg, BotPlayer};
 use engine::{AnomalyDigest, EngineOpts, MoveTrace, TetrioSimEngine};
+use quickplay::{QuickPlaySim, QuickPlayStats};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::env;
@@ -41,6 +43,7 @@ struct CliOpts {
     incoming_delay_ms: f64,
     messiness: f64,
     garbage_cap: i32,
+    qp_expert: bool,
     duel: Option<String>,
     duel_delay_ms: f64,
     threads: Option<usize>,
@@ -80,6 +83,7 @@ impl Default for CliOpts {
             incoming_delay_ms: 450.0,
             messiness: 0.7,
             garbage_cap: 8,
+            qp_expert: false,
             duel: None,
             duel_delay_ms: 450.0,
             threads: None,
@@ -129,6 +133,7 @@ fn parse_args() -> CliOpts {
             }
             "--messiness" => o.messiness = next(&mut i).parse().unwrap_or(o.messiness),
             "--garbage-cap" => o.garbage_cap = next(&mut i).parse().unwrap_or(o.garbage_cap),
+            "--qp-expert" => o.qp_expert = true,
             "--lookahead" => o.lookahead = next(&mut i) != "0",
             "--tucks" => o.tucks = next(&mut i) != "0",
             "--allow180" => o.allow180 = next(&mut i) != "0",
@@ -204,6 +209,8 @@ struct RunResult {
     avg_holes: f64,
     end_holes: i32,
     stuck_drops: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quickplay: Option<QuickPlayStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     anomalies: Option<AnomalyDigest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,6 +291,7 @@ fn summarize_run(
         avg_holes: round2(eng.piece_hole_sum as f64 / pieces),
         end_holes,
         stuck_drops: bot.stuck_drops,
+        quickplay: None,
         anomalies: if eng.record_telemetry {
             Some(AnomalyDigest::from_moves(&eng.telemetry))
         } else {
@@ -318,13 +326,15 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
         "zen" => "zen",
         "vs" | "attacked" => "vs",
         "timed" | "blitz" => "timed",
+        "quickplay" | "zenith" => "quickplay",
         _ => "40l",
     };
+    let is_quickplay = scen == "quickplay";
     let is_timed = scen == "timed" || scen == "vs";
     let incoming_apm = opts
         .incoming_apm
         .unwrap_or(if scen == "vs" { 80.0 } else { 0.0 });
-    let max_pieces = if is_timed && !opts.max_pieces_set {
+    let max_pieces = if (is_timed || is_quickplay) && !opts.max_pieces_set {
         10_000
     } else {
         opts.max_pieces
@@ -359,13 +369,27 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
     let mut bot = BotPlayer::new(cfg, seed);
 
     let frame_ms = 1000.0 / 60.0;
-    let max_ms = opts
-        .time_sec
-        .unwrap_or(if is_timed { 120.0 } else { 420.0 })
-        * 1000.0;
+    let max_ms = opts.time_sec.unwrap_or(if is_quickplay {
+        780.0
+    } else if is_timed {
+        120.0
+    } else {
+        420.0
+    }) * 1000.0;
     let mut virtual_now = 0.0;
+    let mut qp_sim = if is_quickplay {
+        Some(QuickPlaySim::new(
+            seed,
+            opts.qp_expert,
+            opts.incoming_apm,
+            opts.gravity,
+            opts.incoming_delay_ms,
+        ))
+    } else {
+        None
+    };
     let mut attack_rng = rules::Rng::new(seed.wrapping_add(303));
-    let mut next_attack_at = if incoming_apm > 0.0 {
+    let mut next_attack_at = if !is_quickplay && incoming_apm > 0.0 {
         (4500.0 * (80.0 / incoming_apm.max(20.0))).clamp(1500.0, 6000.0)
     } else {
         f64::INFINITY
@@ -373,7 +397,9 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
 
     while eng.playing && virtual_now < max_ms {
         virtual_now += frame_ms;
-        if incoming_apm > 0.0 && virtual_now >= next_attack_at {
+        if let Some(ref mut qp) = qp_sim {
+            qp.step(&mut eng, virtual_now, frame_ms);
+        } else if incoming_apm > 0.0 && virtual_now >= next_attack_at {
             let lines = next_attack_packet(&mut attack_rng);
             eng.queue_incoming_garbage(lines, opts.incoming_delay_ms, opts.messiness);
             let base_ms = (f64::from(lines) / incoming_apm) * 60_000.0;
@@ -388,7 +414,11 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
         eng.step_frame(virtual_now);
     }
 
-    summarize_run(seed, &eng, &bot, virtual_now, max_ms, None)
+    let mut res = summarize_run(seed, &eng, &bot, virtual_now, max_ms, None);
+    if let Some(qp) = qp_sim {
+        res.quickplay = Some(qp.stats());
+    }
+    res
 }
 
 #[derive(Serialize)]
@@ -435,6 +465,16 @@ struct SuiteSummary {
     avg_end_holes: f64,
     stuck_drops: i32,
     topouts: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avg_altitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_altitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avg_floor: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avg_peak_climb_speed: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avg_kos: Option<f64>,
     runs: Vec<RunResult>,
 }
 
@@ -442,6 +482,27 @@ fn aggregate(strategy: &str, opts: &CliOpts, wall_ms: u128, runs: Vec<RunResult>
     let n = runs.len().max(1) as f64;
     let avg = |f: fn(&RunResult) -> f64| round2(runs.iter().map(f).sum::<f64>() / n);
     let sum_i = |f: fn(&RunResult) -> i32| runs.iter().map(f).sum::<i32>();
+
+    let has_qp = runs.iter().any(|r| r.quickplay.is_some());
+    let (avg_altitude, max_altitude, avg_floor, avg_peak_climb_speed, avg_kos) = if has_qp {
+        let qp_runs: Vec<&QuickPlayStats> =
+            runs.iter().filter_map(|r| r.quickplay.as_ref()).collect();
+        let qn = qp_runs.len().max(1) as f64;
+        let avg_alt = round2(qp_runs.iter().map(|q| q.altitude).sum::<f64>() / qn);
+        let max_alt = round2(qp_runs.iter().map(|q| q.altitude).fold(0.0_f64, f64::max));
+        let avg_fl = round2(qp_runs.iter().map(|q| q.max_floor as f64).sum::<f64>() / qn);
+        let avg_csp = round2(qp_runs.iter().map(|q| q.peak_climb_speed).sum::<f64>() / qn);
+        let avg_k = round2(qp_runs.iter().map(|q| f64::from(q.kos)).sum::<f64>() / qn);
+        (
+            Some(avg_alt),
+            Some(max_alt),
+            Some(avg_fl),
+            Some(avg_csp),
+            Some(avg_k),
+        )
+    } else {
+        (None, None, None, None, None)
+    };
 
     SuiteSummary {
         strategy: strategy.to_string(),
@@ -488,6 +549,11 @@ fn aggregate(strategy: &str, opts: &CliOpts, wall_ms: u128, runs: Vec<RunResult>
             .iter()
             .filter(|r| r.reason == "topout" || r.reason == "lockout")
             .count(),
+        avg_altitude,
+        max_altitude,
+        avg_floor,
+        avg_peak_climb_speed,
+        avg_kos,
         runs,
     }
 }
@@ -869,8 +935,16 @@ fn main() {
                 } else {
                     String::new()
                 };
+                let qp_info = if let Some(ref q) = r.quickplay {
+                    format!(
+                        " alt={}m F{}({}) csp={} kos={}",
+                        q.altitude, q.max_floor, q.floor_name, q.peak_climb_speed, q.kos
+                    )
+                } else {
+                    String::new()
+                };
                 println!(
-                    "  [{} seed={}] {} t={}s pps={} apm={} kpp={} fin={}% L={} P={} TST={} TSD={} TSS={} AllSpin={} Q={} PC={} atk={} b2b={} surge={} holes={}{}",
+                    "  [{} seed={}] {} t={}s pps={} apm={} kpp={} fin={}% L={} P={} TST={} TSD={} TSS={} AllSpin={} Q={} PC={} atk={} b2b={} surge={} holes={}{}{}",
                     strategy,
                     r.seed,
                     r.reason,
@@ -891,7 +965,8 @@ fn main() {
                     r.max_b2b,
                     r.surges_fired,
                     r.end_holes,
-                    g_info
+                    g_info,
+                    qp_info
                 );
             }
         }
@@ -906,8 +981,22 @@ fn main() {
             } else {
                 String::new()
             };
+            let qp_sum = if let (Some(alt), Some(max_alt), Some(fl), Some(csp), Some(kos)) = (
+                summary.avg_altitude,
+                summary.max_altitude,
+                summary.avg_floor,
+                summary.avg_peak_climb_speed,
+                summary.avg_kos,
+            ) {
+                format!(
+                    ", avgAltitude: {}m, maxAltitude: {}m, avgFloor: {}, avgPeakCsp: {}, avgKos: {}",
+                    alt, max_alt, fl, csp, kos
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "{{ strategy: '{}', scenario: '{}', mode: '{}', gravity: {}, games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, totalSurges: {}, totalSurgeLines: {}{}, topouts: {}, stuckDrops: {} }}",
+                "{{ strategy: '{}', scenario: '{}', mode: '{}', gravity: {}, games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, totalSurges: {}, totalSurgeLines: {}{}{}, topouts: {}, stuckDrops: {} }}",
                 summary.strategy,
                 summary.scenario,
                 summary.mode,
@@ -929,6 +1018,7 @@ fn main() {
                 summary.total_surges,
                 summary.total_surge_lines,
                 g_sum,
+                qp_sum,
                 summary.topouts,
                 summary.stuck_drops
             );

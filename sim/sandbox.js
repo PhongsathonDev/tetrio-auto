@@ -217,6 +217,7 @@ function createSandbox(engine, cfg) {
 }
 
 const { makeRng } = require("./engine");
+const { QuickPlaySim } = require("./quickplay");
 
 function nextAttackPacket(rng) {
   const u = rng();
@@ -232,17 +233,28 @@ function makeBotSandbox(engine, cfg) {
   let virtualNow = 0;
   const frameMs = 1000 / 60;
   const maxMs = (cfg.maxSimSec || 420) * 1000;
+  const isQuickPlay = cfg.scenario === "quickplay" || cfg.scenario === "zenith";
+  const qpSim = isQuickPlay
+    ? new QuickPlaySim(engine.seed, {
+        expert: !!cfg.qpExpert,
+        incomingApm: cfg.incomingApm,
+        baseGravity: engine.gravity,
+        incomingDelayMs: cfg.incomingDelayMs
+      })
+    : null;
   const incomingApm = Number(cfg.incomingApm) || 0;
   const incomingDelayMs = cfg.incomingDelayMs != null ? Number(cfg.incomingDelayMs) : 450;
   const attackRng = makeRng((engine.seed + 303) >>> 0);
   let nextAttackAt =
-    incomingApm > 0
+    !isQuickPlay && incomingApm > 0
       ? Math.min(6000, Math.max(1500, 4500 * (80 / Math.max(20, incomingApm))))
       : Infinity;
 
   while (engine.playing && virtualNow < maxMs) {
     virtualNow += frameMs;
-    if (incomingApm > 0 && virtualNow >= nextAttackAt) {
+    if (qpSim) {
+      qpSim.step(engine, virtualNow, frameMs);
+    } else if (incomingApm > 0 && virtualNow >= nextAttackAt) {
       const lines = nextAttackPacket(attackRng);
       engine.queueIncomingGarbage(lines, incomingDelayMs, engine.messiness);
       const baseMs = (lines / incomingApm) * 60000;
@@ -251,7 +263,11 @@ function makeBotSandbox(engine, cfg) {
     }
     sb.step(virtualNow);
   }
-  return sb.summarize(virtualNow, maxMs);
+  const summary = sb.summarize(virtualNow, maxMs);
+  if (qpSim) {
+    summary.quickplay = qpSim.stats();
+  }
+  return summary;
 }
 
 module.exports = { loadExtensionSources, createSandbox, makeBotSandbox };

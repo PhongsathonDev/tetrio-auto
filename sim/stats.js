@@ -18,7 +18,7 @@ function aggregateRuns(runs) {
   const n = runs.length || 1;
   const avg = (k) => +(runs.reduce((s, r) => s + (r[k] || 0), 0) / n).toFixed(2);
   const sum = (k) => runs.reduce((s, r) => s + (r[k] || 0), 0);
-  return {
+  const out = {
     games: runs.length,
     avgTimeSec: avg("timeSec"),
     avgPps: avg("pps"),
@@ -52,6 +52,16 @@ function aggregateRuns(runs) {
     topouts: runs.filter((r) => r.reason === "topout" || r.reason === "lockout").length,
     errors: runs.filter((r) => r.botError || r.reason === "timeout").length
   };
+  const qpRuns = runs.map((r) => r.quickplay).filter(Boolean);
+  if (qpRuns.length > 0) {
+    const qn = qpRuns.length;
+    out.avgAltitude = +(qpRuns.reduce((s, q) => s + q.altitude, 0) / qn).toFixed(2);
+    out.maxAltitude = +(qpRuns.reduce((s, q) => Math.max(s, q.altitude), 0)).toFixed(2);
+    out.avgFloor = +(qpRuns.reduce((s, q) => s + q.maxFloor, 0) / qn).toFixed(2);
+    out.avgPeakClimbSpeed = +(qpRuns.reduce((s, q) => s + q.peakClimbSpeed, 0) / qn).toFixed(2);
+    out.avgKos = +(qpRuns.reduce((s, q) => s + q.kos, 0) / qn).toFixed(2);
+  }
+  return out;
 }
 
 function loadStrategyScoresBaseline() {

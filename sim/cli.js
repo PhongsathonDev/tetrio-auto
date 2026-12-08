@@ -43,6 +43,7 @@ function parseArgs(argv) {
     incomingDelayMs: 450,
     messiness: 0.7,
     garbageCap: 8,
+    qpExpert: false,
     duel: null,
     duelDelayMs: 450,
     save: null,
@@ -76,6 +77,7 @@ function parseArgs(argv) {
     else if (a === "--incoming-delay") opts.incomingDelayMs = Number(next());
     else if (a === "--messiness") opts.messiness = Number(next());
     else if (a === "--garbage-cap") opts.garbageCap = Number(next());
+    else if (a === "--qp-expert") opts.qpExpert = true;
     else if (a === "--lookahead") opts.lookahead = next() !== "0";
     else if (a === "--tucks") opts.tucks = next() !== "0";
     else if (a === "--allow180") opts.allow180 = next() !== "0";
@@ -232,11 +234,17 @@ function runSuite(opts) {
     const t0 = Date.now();
     for (let i = 0; i < opts.seeds; i++) {
       const seed = opts.seed + i * 2719;
-      const scen = opts.scenario === "attacked" ? "vs" : opts.scenario;
+      const scen =
+        opts.scenario === "attacked"
+          ? "vs"
+          : opts.scenario === "zenith"
+          ? "quickplay"
+          : opts.scenario;
+      const isQuickPlay = scen === "quickplay";
       const isTimed = scen === "timed" || scen === "blitz" || scen === "vs";
-      const maxPieces = isTimed && !opts.maxPiecesSet ? 10000 : opts.maxPieces;
-      const maxSimSec = opts.timeSec || (isTimed ? 120 : 420);
-      const incomingApm = opts.incomingApm != null ? opts.incomingApm : scen === "vs" ? 80 : 0;
+      const maxPieces = (isTimed || isQuickPlay) && !opts.maxPiecesSet ? 10000 : opts.maxPieces;
+      const maxSimSec = opts.timeSec || (isQuickPlay ? 780 : isTimed ? 120 : 420);
+      const incomingApm = opts.incomingApm != null ? opts.incomingApm : scen === "vs" ? 80 : null;
       const eng = new TetrioSimEngine({
         seed,
         sdf: opts.sdf,
@@ -257,6 +265,7 @@ function runSuite(opts) {
       const r = makeBotSandbox(eng, {
         ...opts,
         strategy,
+        scenario: scen,
         maxSimSec,
         incomingApm,
         incomingDelayMs: opts.incomingDelayMs
@@ -267,8 +276,11 @@ function runSuite(opts) {
           r.garbageReceived > 0 || r.linesCancelled > 0
             ? ` recv=${r.garbageReceived} canc=${r.linesCancelled}`
             : "";
+        const qpInfo = r.quickplay
+          ? ` alt=${r.quickplay.altitude}m F${r.quickplay.maxFloor}(${r.quickplay.floorName}) csp=${r.quickplay.peakClimbSpeed} kos=${r.quickplay.kos}`
+          : "";
         console.log(
-          `  [${strategy} seed=${seed}] ${r.reason} t=${r.timeSec}s pps=${r.pps} apm=${r.apm} kpp=${r.kpp} fin=${r.finessePct}% L=${r.lines} P=${r.pieces} TST=${r.tst} TSD=${r.tsd} TSS=${r.tss} AllSpin=${r.allSpins} Q=${r.quads} PC=${r.perfectClears} atk=${r.attack} b2b=${r.maxB2b} surge=${r.surgesFired} holes=${r.endHoles}${gInfo}` +
+          `  [${strategy} seed=${seed}] ${r.reason} t=${r.timeSec}s pps=${r.pps} apm=${r.apm} kpp=${r.kpp} fin=${r.finessePct}% L=${r.lines} P=${r.pieces} TST=${r.tst} TSD=${r.tsd} TSS=${r.tss} AllSpin=${r.allSpins} Q=${r.quads} PC=${r.perfectClears} atk=${r.attack} b2b=${r.maxB2b} surge=${r.surgesFired} holes=${r.endHoles}${gInfo}${qpInfo}` +
             (r.botError ? ` ERR=${r.botError}` : "")
         );
       }

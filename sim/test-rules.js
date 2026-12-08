@@ -303,6 +303,42 @@ function runRuleTests() {
     assert.strictEqual(e.stats.finesseFaults, 0);
   });
 
+  test("Quick Play: climb speed, floor progression, and Fatigue solid garbage", () => {
+    const { QuickPlaySim } = require("./quickplay");
+    const e = new TetrioSimEngine({ seed: 42, scenario: "zen" });
+    const qp = new QuickPlaySim(42, { incomingApm: 0 });
+    const frameMs = 1000 / 60;
+    for (let i = 1; i <= 60; i++) {
+      qp.step(e, i * frameMs, frameMs);
+    }
+    assert(Math.abs(qp.altitude - 0.25) < 0.01, `Expected ~0.25m, got ${qp.altitude}`);
+    assert.strictEqual(qp.floor, 1);
+
+    e.attackSent += 200;
+    qp.step(e, 1000 + frameMs, frameMs);
+    assert(qp.altitude >= 50, `Expected >= 50m, got ${qp.altitude}`);
+    assert(qp.floor >= 2, `Expected floor >= 2, got ${qp.floor}`);
+    assert(qp.kos >= 1, `Expected kos >= 1, got ${qp.kos}`);
+
+    qp.step(e, 480000, frameMs);
+    assert.strictEqual(qp.fatigueStage, 1);
+    assert(e.board[e.totalRows - 1].every((v) => v === "#"));
+    assert(e.board[e.totalRows - 2].every((v) => v === "#"));
+
+    e.falling = {
+      type: "o",
+      x: 4,
+      y: e.totalRows - 4 - 0.02,
+      r: 0,
+      locking: 0,
+      lockResets: 0,
+      lowestRow: e.totalRows - 4
+    };
+    e.lockPiece(false);
+    assert(e.board[e.totalRows - 1].every((v) => v === "#"));
+    assert(e.board[e.totalRows - 2].every((v) => v === "#"));
+  });
+
   let failed = 0;
   for (const r of results) {
     if (r.pass) console.log(`  PASS  ${r.name}`);
