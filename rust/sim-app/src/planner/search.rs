@@ -1241,12 +1241,14 @@ pub fn choose_placement(
         }
 
         let base_beam = if is_human { style_cfg.beam } else { 8 };
-        let pc_boost =
-            if strat == StrategyKind::AllClear && stack_height <= 6 && high_g_fall.is_none() {
-                2
-            } else {
-                0
-            };
+        let pc_boost = if (strat == StrategyKind::AllClear && stack_height <= 6
+            || strat == StrategyKind::B2bCombo)
+            && high_g_fall.is_none()
+        {
+            2
+        } else {
+            0
+        };
         let has_imminent_t = strat.allow_tspin() && (base_hold == "T" || next_upper == "T");
         let beam = if has_imminent_t || hold_type.is_some() {
             base_beam + 2 + pc_boost
@@ -1265,6 +1267,8 @@ pub fn choose_placement(
                 limit.min(if is_hold_eval { 4 } else { 7 }),
                 if is_hold_eval { 2 } else { 4 },
             )
+        } else if strat == StrategyKind::B2bCombo {
+            (limit.min(8), 4)
         } else {
             (limit.min(base_beam.min(6)), 3)
         };

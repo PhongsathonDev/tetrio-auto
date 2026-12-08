@@ -83,7 +83,7 @@ impl StrategyKind {
             Self::Stall => (1.18, 1.05, 1.0),
             Self::AllClear => (1.55, 1.15, 0.18),
             Self::Zenith => (0.94, 0.85, 1.0),
-            Self::B2bCombo => (0.90, 0.80, 1.08),
+            Self::B2bCombo => (5.50, 1.35, 1.08),
         }
     }
 }
@@ -756,13 +756,14 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, slots, _well_edge) = if args.max_h >= 13 {
+    let (tsd_adj, slots, _well_edge) = if args.max_h >= 15 || args.holes > 1 {
         (0.0, 0, false)
     } else {
         score_tsd_targets(args.board, args.holes, 0)
     };
-    let in_emergency =
-        !(slots > 0 && args.holes <= 2 && ch_h < 16) && (ch_h >= 16 || ch >= 6 || args.holes >= 7);
+    let spawn_h = args.col_heights[3..=6].iter().copied().max().unwrap_or(0);
+    let in_emergency = !(slots > 0 && args.holes <= 2 && spawn_h < 16 && ch_h < 20)
+        && (spawn_h >= 16 || ch_h >= 20);
 
     if in_emergency {
         let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
@@ -771,7 +772,15 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.lc > 0 && args.combo > 0 {
             adj += f64::from(args.combo.min(8)) * 12.0;
         }
-        if args.b2b >= 2 && ch_h < 15 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
+        if args.b2b >= 10
+            && spawn_h == 16
+            && ch_h < 19
+            && args.lc > 0
+            && args.lc < 4
+            && args.tspin == 0
+        {
+            adj -= 120.0;
+        } else if args.b2b >= 2 && ch_h < 15 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
             adj -= 48.0;
         }
         if args.prev_holes >= 0 {
@@ -805,16 +814,18 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     } else if args.lc > 0 {
         if args.b2b > 0 {
             -650.0
-        } else if args.holes == 0 && ch_h < 11 {
+        } else if args.holes == 0 && ch_h < 10 {
             -(160.0 + f64::from(args.lc) * 14.0)
         } else if args.holes < ch {
-            f64::from(ch - args.holes) * 16.0
+            f64::from(ch - args.holes) * 28.0 + f64::from(args.lc) * 12.0
+        } else if ch_h >= 10 {
+            f64::from(args.lc) * 14.0
         } else {
             -20.0
         }
-    } else if args.max_h >= 10 {
+    } else if args.max_h >= 9 {
         // Discourage stacking higher without firing a B2B clear when stack is already mid-high.
-        -f64::from(args.max_h - 9) * 14.0
+        -f64::from(args.max_h - 8) * 11.0
     } else {
         0.0
     };
@@ -825,33 +836,58 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         adj += 22.0 + f64::from(args.combo.min(8)) * 14.0;
     }
 
-    if args.holes <= 1 && ch_h < 11 {
+    if ch_h < 18 {
         if args.col_heights[wc] == 0 {
-            adj += 22.0;
+            adj += 32.0;
         }
         let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
         if placed_in_well && slots == 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= if args.holes == 0 { 32.0 } else { 18.0 };
+            adj -= if args.b2b > 0 {
+                250.0
+            } else if args.holes == 0 {
+                95.0
+            } else {
+                55.0
+            };
         }
     }
 
     if args.holes == 0 {
-        adj += 12.0;
+        adj += 36.0;
+    }
+    if args.covered_blocks > 0 {
+        adj -= f64::from(args.covered_blocks) * 6.0;
+    }
+    let mut stack_bump = 0;
+    let mut stack_min = i32::MAX;
+    let mut stack_max = 0;
+    for c in 0..wc {
+        let ch_c = args.col_heights[c];
+        stack_min = stack_min.min(ch_c);
+        stack_max = stack_max.max(ch_c);
+        if c + 1 < wc {
+            stack_bump += (ch_c - args.col_heights[c + 1]).abs();
+        }
+    }
+    if stack_bump > 4 {
+        adj -= f64::from(stack_bump - 4) * 3.0;
+    }
+    let spread = (stack_max - stack_min).max(0);
+    if spread > 3 {
+        adj -= f64::from(spread - 3) * 3.0;
     }
 
-    let tsd_scale = if args.max_h >= 11 {
-        0.25
+    let tsd_scale = if args.max_h >= 13 || args.holes > 1 {
+        0.0
     } else if args.hold_upper == "T" || args.piece_upper == "T" {
-        if args.holes <= 1 { 0.85 } else { 0.50 }
+        0.78
     } else if args.holes == 0 {
-        0.65
-    } else if args.holes <= 2 {
-        0.40
+        0.48
     } else {
-        0.20
+        0.25
     };
     adj += tsd_adj * tsd_scale;
-    if slots > 0 && args.holes <= 1 && args.hold_upper == "T" && args.max_h < 11 {
+    if slots > 0 && args.holes <= 1 && args.hold_upper == "T" && args.max_h < 12 {
         adj += 16.0;
     }
     adj
@@ -1323,26 +1359,26 @@ pub fn hold_margin_adjust(
         }
         StrategyKind::B2bCombo => {
             if best_tspin_lv > 0 {
-                48.0
+                55.0
             } else if combo > 0
                 && ((hold_upper == "T" && alt_tspin_lv > 0 && alt_lines_cleared >= 1)
                     || (hold_upper == "I" && alt_lines_cleared == 4))
             {
-                -34.0
-            } else if hold_upper == "T"
-                && (alt_tspin_lv == 2 || (alt_tspin_lv == 1 && b2b >= 1 && alt_lines_cleared >= 1))
-            {
-                -24.0
+                -36.0
+            } else if hold_upper == "T" && alt_tspin_lv > 0 && alt_lines_cleared >= 1 {
+                -28.0
             } else if hold_upper == "I" && alt_lines_cleared == 4 {
-                -22.0
-            } else if holes >= 3 || stack_height >= 13 {
-                if hold_upper == "T" { 14.0 } else { 0.0 }
-            } else if hold_upper == "T" {
-                30.0
-            } else if piece_upper == "T" {
-                if hold_upper.is_empty() { -28.0 } else { -18.0 }
+                -36.0
+            } else if holes >= 1 || stack_height >= 16 {
+                0.0
             } else if hold_upper == "I" {
-                28.0
+                18.0
+            } else if hold_upper == "T" && stack_height < 11 {
+                12.0
+            } else if (piece_upper == "I" && hold_upper != "I")
+                || (piece_upper == "T" && hold_upper.is_empty() && stack_height < 11)
+            {
+                -22.0
             } else {
                 0.0
             }

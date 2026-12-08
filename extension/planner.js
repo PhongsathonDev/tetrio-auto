@@ -1006,7 +1006,10 @@
       }
 
       const baseBeam = isHuman && styleCfg ? styleCfg.beam : 8;
-      const pcBoost = strategy === "allclear" && stackHeight <= 6 && !highGFall ? 2 : 0;
+      const pcBoost =
+        ((strategy === "allclear" && stackHeight <= 6) || strategy === "b2bcombo") && !highGFall
+          ? 2
+          : 0;
       const hasImminentT = strat.allowTSpin && (baseHold === "T" || nextUpper === "T");
       const beam = (hasImminentT || holdType ? baseBeam + 2 : baseBeam) + pcBoost;
       const limit = Math.min(beam, all.length);
@@ -1017,6 +1020,9 @@
         if (strategy === "allclear" && stackHeight <= 6) {
           beam3Cap = Math.min(limit, isHoldEval ? 4 : 7);
           beam2 = isHoldEval ? 2 : 4;
+        } else if (strategy === "b2bcombo") {
+          beam3Cap = Math.min(limit, 8);
+          beam2 = 4;
         } else {
           beam3Cap = Math.min(limit, Math.min(baseBeam, 6));
           beam2 = 3;
