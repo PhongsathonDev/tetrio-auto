@@ -142,13 +142,15 @@
 
     const landingHeight = h - maxRow;
     const ws = strat.weightScale || {};
+    const holeScale =
+      strategy === "b2bcombo" ? (prevHoles === 0 ? 5.5 : ws.holes || 1) : ws.holes || 1;
     const wellScale = strategy === "b2bcombo" && holes > 0 ? (ws.wells || 1) * 0.35 : ws.wells || 1;
     let score =
       WT.landing * (ws.landing || 1) * landingHeight +
       WT.eroded * (ws.eroded || 1) * eroded +
       WT.rowTrans * (ws.rowTrans || 1) * rowTrans +
       WT.colTrans * (ws.colTrans || 1) * colTrans +
-      WT.holes * (ws.holes || 1) * holes +
+      WT.holes * holeScale * holes +
       WT.wells * wellScale * wells;
 
     const linesCleared = full.length;
@@ -873,10 +875,15 @@
 
   function best1PlyScore(game, board, type, strategy, stateCtx = null, highGFall = null) {
     const strat = getStrategy(strategy);
+    const typeU = String(type).toUpperCase();
     const canLookTSpin =
       !!strat.allowTSpin &&
-      String(type).toUpperCase() === "T" &&
-      (!stateCtx || stateCtx.allowTSpin !== false);
+      (!stateCtx || stateCtx.allowTSpin !== false) &&
+      (typeU === "T" ||
+        (strategy === "b2bcombo" &&
+          typeU !== "O" &&
+          typeU !== "I" &&
+          boardMetrics(board).holes > 0));
     const nextPiecesPlaced =
       stateCtx && typeof stateCtx.piecesPlaced === "number" && stateCtx.piecesPlaced >= 0
         ? stateCtx.piecesPlaced + 1
@@ -926,10 +933,15 @@
       return best1PlyScore(game, board, p2, strategy, stateCtx, highGFall);
     }
     const strat = getStrategy(strategy);
+    const p2U = String(p2).toUpperCase();
     const canLookTSpin =
       !!strat.allowTSpin &&
-      String(p2).toUpperCase() === "T" &&
-      (!stateCtx || stateCtx.allowTSpin !== false);
+      (!stateCtx || stateCtx.allowTSpin !== false) &&
+      (p2U === "T" ||
+        (strategy === "b2bcombo" &&
+          p2U !== "O" &&
+          p2U !== "I" &&
+          boardMetrics(board).holes > 0));
     const nextPiecesPlaced =
       stateCtx && typeof stateCtx.piecesPlaced === "number" && stateCtx.piecesPlaced >= 0
         ? stateCtx.piecesPlaced + 1
@@ -1217,10 +1229,15 @@
       return best1PlyScore(game, board, p2, strategy, stateCtx, highGFall);
     }
     const strat = getStrategy(strategy);
+    const p2U = String(p2).toUpperCase();
     const canLookTSpin =
       !!strat.allowTSpin &&
-      String(p2).toUpperCase() === "T" &&
-      (!stateCtx || stateCtx.allowTSpin !== false);
+      (!stateCtx || stateCtx.allowTSpin !== false) &&
+      (p2U === "T" ||
+        (strategy === "b2bcombo" &&
+          p2U !== "O" &&
+          p2U !== "I" &&
+          boardMetrics(board).holes > 0));
     const nextPiecesPlaced =
       stateCtx && typeof stateCtx.piecesPlaced === "number" && stateCtx.piecesPlaced >= 0
         ? stateCtx.piecesPlaced + 1

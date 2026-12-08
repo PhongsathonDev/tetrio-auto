@@ -901,7 +901,13 @@ fn best_1ply_score(
         preferred_r: 0,
         strat,
         allow_tucks: false,
-        allow_tspin: strat.allow_tspin() && piece == Piece::T && allow_ts,
+        allow_tspin: strat.allow_tspin()
+            && allow_ts
+            && (piece == Piece::T
+                || (strat == StrategyKind::B2bCombo
+                    && piece != Piece::O
+                    && piece != Piece::I
+                    && board.metrics().1 > 0)),
         combo,
         b2b,
         pieces_placed: if pp >= 0 { pp + 1 } else { -1 },
@@ -976,7 +982,13 @@ fn eval_2ply_or_3ply(
         preferred_r: 0,
         strat,
         allow_tucks: false,
-        allow_tspin: strat.allow_tspin() && p2 == Piece::T && allow_ts,
+        allow_tspin: strat.allow_tspin()
+            && allow_ts
+            && (p2 == Piece::T
+                || (strat == StrategyKind::B2bCombo
+                    && p2 != Piece::O
+                    && p2 != Piece::I
+                    && board.metrics().1 > 0)),
         combo,
         b2b,
         pieces_placed: next_pp,

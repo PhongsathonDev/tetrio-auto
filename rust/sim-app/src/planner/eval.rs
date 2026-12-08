@@ -203,7 +203,12 @@ pub(super) fn eval_board_inner(
         }
     }
 
-    let (sh, sw_base, sl) = ctx.strat.scales();
+    let (sh_base, sw_base, sl) = ctx.strat.scales();
+    let sh = if ctx.strat == StrategyKind::B2bCombo && ctx.prev_holes == 0 {
+        5.50
+    } else {
+        sh_base
+    };
     let sw = if ctx.strat == StrategyKind::B2bCombo && holes > 0 {
         sw_base * 0.35
     } else {

@@ -83,7 +83,7 @@ impl StrategyKind {
             Self::Stall => (1.18, 1.05, 1.0),
             Self::AllClear => (1.55, 1.15, 0.18),
             Self::Zenith => (0.94, 0.85, 1.0),
-            Self::B2bCombo => (5.50, 1.35, 1.08),
+            Self::B2bCombo => (0.96, 1.35, 1.08),
         }
     }
 }
@@ -756,163 +756,224 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, slots, _well_edge) = if args.max_h >= 16 || args.holes > 8 {
-        (0.0, 0, false)
-    } else {
-        score_tsd_targets(args.board, args.holes, if ch > 0 { 2 } else { 0 })
-    };
     let spawn_h = args.col_heights[3..=6].iter().copied().max().unwrap_or(0);
-    let in_emergency = !(slots > 0 && args.holes <= 4 && spawn_h < 15 && ch_h < 18)
-        && (spawn_h >= 15 || ch_h >= 18 || (ch >= 4 && ch_h >= 12));
 
-    if in_emergency {
-        let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
-        let mut adj = score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
-            + f64::from(args.lc) * if ch_h >= 15 { 24.0 } else { 15.0 };
-        if args.lc > 0 && args.combo > 0 {
-            adj += f64::from(args.combo.min(8)) * 12.0;
+    // Clean board (no garbage holes): preserve pure 9-0 + Donate TSD B2B engine.
+    if ch == 0 {
+        let (tsd_adj, slots, _well_edge) = if args.max_h >= 16 || args.holes > 8 {
+            (0.0, 0, false)
+        } else {
+            score_tsd_targets(args.board, args.holes, 0)
+        };
+        let in_emergency = !(slots > 0 && args.holes <= 2 && spawn_h < 16 && ch_h < 18)
+            && (spawn_h >= 16 || ch_h >= 18);
+        if in_emergency {
+            let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
+            let mut adj = score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+                + f64::from(args.lc) * if ch_h >= 15 { 24.0 } else { 15.0 };
+            if args.lc > 0 && args.combo > 0 {
+                adj += f64::from(args.combo.min(8)) * 12.0;
+            }
+            if args.b2b >= 2
+                && args.holes == 0
+                && spawn_h == 16
+                && ch_h < 19
+                && args.lc > 0
+                && args.lc < 4
+                && args.tspin == 0
+            {
+                adj -= 260.0;
+            }
+            if args.covered_blocks > 0 {
+                adj -= f64::from(args.covered_blocks) * 1.5;
+            }
+            return adj;
         }
-        if args.b2b >= 2
-            && args.holes == 0
-            && spawn_h == 16
-            && ch_h < 19
-            && args.lc > 0
-            && args.lc < 4
-            && args.tspin == 0
-        {
-            adj -= 220.0;
-        } else if args.b2b >= 2 && ch_h < 15 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= 64.0;
+
+        let b2b_boost = f64::from(args.b2b.min(16)) * 6.0;
+        let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
+        let mut adj = if args.tspin == 2 && args.lc >= 2 {
+            (if args.lc == 3 { 195.0 } else { 175.0 }) + b2b_boost
+        } else if args.tspin == 2 && args.lc == 1 {
+            132.0 + b2b_boost
+        } else if args.tspin == 1 && args.lc >= 1 {
+            (if args.lc >= 2 { 120.0 } else { 112.0 })
+                + if args.b2b > 0 { 36.0 } else { 20.0 }
+                + if args.combo > 0 { 24.0 } else { 0.0 }
+        } else if args.lc == 4 {
+            155.0 + b2b_boost
+        } else if args.lc > 0 {
+            if args.b2b > 0 {
+                -650.0
+            } else if args.holes == 0 && ch_h < 10 {
+                -(160.0 + f64::from(args.lc) * 14.0)
+            } else if ch_h >= 10 {
+                f64::from(args.lc) * 14.0
+            } else {
+                -20.0
+            }
+        } else if args.max_h >= 9 {
+            -f64::from(args.max_h - 8) * 11.0
+        } else {
+            0.0
+        };
+        if args.piece_upper == "T" && args.tspin == 0 && args.lc > 0 {
+            adj -= 70.0;
         }
-        if args.prev_holes >= 0 {
-            if args.holes < ch {
-                adj += f64::from(ch - args.holes) * 24.0;
-            } else if args.holes > ch && slots == 0 {
-                adj -= f64::from(args.holes - ch) * 20.0;
+        if is_b2b_clear && args.combo > 0 {
+            adj += 22.0 + f64::from(args.combo.min(8)) * 14.0;
+        }
+        if ch_h < 18 {
+            if args.col_heights[wc] == 0 {
+                adj += 32.0;
+            }
+            let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
+            if placed_in_well && args.lc < 4 && args.col_heights[wc] <= 2 {
+                adj -= if args.b2b > 0 { 250.0 } else { 95.0 };
             }
         }
-        if args.covered_blocks > 0 {
-            adj -= f64::from(args.covered_blocks) * 1.5;
+        if args.holes == 0 {
+            adj += 36.0;
         }
-        if ch_h < 12 && slots > 0 && args.holes <= ch + 1 {
-            adj += tsd_adj * 0.45;
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 6.0;
+        }
+        let mut stack_bump = 0;
+        let mut stack_min = i32::MAX;
+        let mut stack_max = 0;
+        for c in 0..wc {
+            let ch_c = args.col_heights[c];
+            stack_min = stack_min.min(ch_c);
+            stack_max = stack_max.max(ch_c);
+            if c + 1 < wc {
+                stack_bump += (ch_c - args.col_heights[c + 1]).abs();
+            }
+        }
+        if stack_bump > 4 {
+            adj -= f64::from(stack_bump - 4) * 3.0;
+        }
+        let spread = (stack_max - stack_min).max(0);
+        if spread > 3 {
+            adj -= f64::from(spread - 3) * 3.0;
+        }
+        if args.holes == 0 && args.lc == 0 && stack_min > 0 {
+            adj += f64::from(stack_min.min(8)) * 6.0;
+        }
+        let tsd_scale = if args.max_h >= 15 || args.holes > 1 {
+            0.0
+        } else if args.hold_upper == "T" || args.piece_upper == "T" {
+            0.78
+        } else if args.holes == 0 {
+            0.48
+        } else {
+            0.25
+        };
+        adj += tsd_adj * tsd_scale;
+        if slots > 0 && args.holes <= 1 && args.hold_upper == "T" && args.max_h < 12 {
+            adj += 16.0;
         }
         return adj;
     }
 
-    let b2b_boost = f64::from(args.b2b.min(16)) * 6.0;
+    // Garbage on board (ch > 0): dig down using T-Spins, All-Spin Minis, and Quads while preserving B2B.
+    let (tsd_adj, slots, well_edge) = if args.max_h >= 16 {
+        (0.0, 0, false)
+    } else {
+        score_tsd_targets(args.board, args.holes, ch + 2)
+    };
+    let in_emergency = !(slots > 0 && args.holes <= ch + 1 && spawn_h < 14 && ch_h < 14)
+        && (spawn_h >= 14 || ch_h >= 13 || (ch >= 4 && ch_h >= 12));
+
+    if in_emergency {
+        let p = [96.0, 118.0, 56.0, 26.0, 74.0, 14.0, 16.0, 10.0, 0.0, 0.0];
+        let mut adj = score_clear(args.tspin, args.lc, args.b2b, args.holes, args.max_h, &p)
+            + f64::from(args.lc) * if ch_h >= 14 { 24.0 } else { 16.0 };
+        if args.tspin == 2 && args.lc >= 1 {
+            adj += 115.0;
+        } else if args.tspin == 1 && args.lc >= 1 {
+            adj += 95.0;
+        } else if args.lc == 4 {
+            adj += 115.0;
+        }
+        if args.lc > 0 && args.combo > 0 {
+            adj += f64::from(args.combo.min(8)) * 12.0;
+        }
+        if args.b2b >= 1
+            && args.lc > 0
+            && args.lc < 4
+            && args.tspin == 0
+            && ch_h < 14
+            && spawn_h < 14
+        {
+            adj -= 75.0;
+        }
+        if args.holes < ch {
+            adj += f64::from(ch - args.holes) * 24.0;
+        } else if args.holes > ch && slots == 0 {
+            adj -= f64::from(args.holes - ch) * 20.0;
+        }
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 1.5;
+        }
+        if ch_h < 13 && slots > 0 && args.holes <= ch + 1 {
+            adj += tsd_adj * 0.70;
+        }
+        return adj;
+    }
+
+    let b2b_boost = f64::from(args.b2b.min(20)) * 5.0;
     let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
     let mut adj = if args.tspin == 2 && args.lc >= 2 {
         (if args.lc == 3 { 195.0 } else { 175.0 }) + b2b_boost
     } else if args.tspin == 2 && args.lc == 1 {
-        132.0 + b2b_boost
+        135.0 + b2b_boost
     } else if args.tspin == 1 && args.lc >= 1 {
-        (if args.lc >= 2 { 120.0 } else { 112.0 })
-            + if args.b2b > 0 { 36.0 } else { 20.0 }
-            + if args.combo > 0 { 24.0 } else { 0.0 }
+        (if args.lc >= 2 { 134.0 } else { 122.0 })
+            + b2b_boost * 0.85
+            + if args.combo > 0 { 18.0 } else { 0.0 }
     } else if args.lc == 4 {
-        155.0 + b2b_boost
+        160.0 + b2b_boost
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            if ch >= 3 && ch_h >= 12 {
-                f64::from(ch - args.holes).max(0.0) * 32.0 - 20.0
-            } else {
-                -650.0
-            }
-        } else if args.holes == 0 && ch_h < 10 {
-            -(160.0 + f64::from(args.lc) * 14.0)
+            -(420.0 + f64::from(args.b2b.min(20)) * 12.0)
         } else if args.holes < ch {
-            f64::from(ch - args.holes) * 28.0 + f64::from(args.lc) * 12.0
-        } else if ch_h >= 10 {
-            f64::from(args.lc) * 14.0
+            f64::from(ch - args.holes) * 22.0 + f64::from(args.lc) * 8.0
         } else {
-            -20.0
+            -28.0
         }
-    } else if args.max_h >= 9 {
-        // Discourage stacking higher without firing a B2B clear when stack is already mid-high.
-        -f64::from(args.max_h - 8) * if ch > 0 { 18.0 } else { 11.0 }
+    } else if args.max_h >= 10 {
+        -f64::from(args.max_h - 9) * 9.0
     } else {
         0.0
     };
+
     if args.piece_upper == "T" && args.tspin == 0 && args.lc > 0 {
-        adj -= 70.0;
+        adj -= 52.0;
     }
     if is_b2b_clear && args.holes < ch {
-        adj += f64::from(ch - args.holes) * 42.0;
+        adj += f64::from(ch - args.holes) * 58.0;
+    } else if is_b2b_clear {
+        adj += 22.0;
     }
     if is_b2b_clear && args.combo > 0 {
-        adj += 22.0 + f64::from(args.combo.min(8)) * 14.0;
+        adj += 18.0 + f64::from(args.combo.min(8)) * 12.0;
     }
-
-    if ch_h < 18 {
-        if args.col_heights[wc] == 0 {
-            adj += 32.0;
-        }
-        let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
-        if placed_in_well && args.lc < 4 && (ch == 0 || args.col_heights[wc] <= 2) {
-            adj -= if args.b2b > 0 {
-                250.0
-            } else if args.holes == 0 {
-                95.0
-            } else {
-                55.0
-            };
-        }
-    }
-
-    if args.holes == 0 {
-        adj += 36.0;
+    if args.lc == 0 && args.holes > ch && slots == 0 {
+        adj -= f64::from(args.holes - ch) * 22.0;
     }
     if args.covered_blocks > 0 {
-        let cov_pen = if ch > 0 && slots > 0 {
-            1.0
-        } else if ch > 0 {
-            3.0
-        } else {
-            6.0
-        };
-        adj -= f64::from(args.covered_blocks) * cov_pen;
+        adj -= f64::from(args.covered_blocks) * 1.65;
     }
-    let mut stack_bump = 0;
-    let mut stack_min = i32::MAX;
-    let mut stack_max = 0;
-    for c in 0..wc {
-        let ch_c = args.col_heights[c];
-        stack_min = stack_min.min(ch_c);
-        stack_max = stack_max.max(ch_c);
-        if c + 1 < wc {
-            stack_bump += (ch_c - args.col_heights[c + 1]).abs();
+    if args.max_h < 15 {
+        adj += tsd_adj * 1.15;
+    }
+    if slots > 0 && args.holes <= ch + 2 {
+        if well_edge {
+            adj += 12.0;
         }
-    }
-    if stack_bump > 4 {
-        adj -= f64::from(stack_bump - 4) * 3.0;
-    }
-    let spread = (stack_max - stack_min).max(0);
-    if spread > 3 {
-        adj -= f64::from(spread - 3) * 3.0;
-    }
-    if args.holes == 0 && args.lc == 0 && stack_min > 0 {
-        adj += f64::from(stack_min.min(8)) * 6.0;
-    }
-
-    let tsd_scale = if args.max_h >= 15 || (ch == 0 && args.holes > 1) || args.holes > 8 {
-        0.0
-    } else if ch > 0 {
-        if args.hold_upper == "T" || args.piece_upper == "T" {
-            1.55
-        } else {
-            1.15
+        if args.hold_upper == "T" {
+            adj += 22.0;
         }
-    } else if args.hold_upper == "T" || args.piece_upper == "T" {
-        0.78
-    } else if args.holes == 0 {
-        0.48
-    } else {
-        0.25
-    };
-    adj += tsd_adj * tsd_scale;
-    if slots > 0 && args.holes <= 1 && args.hold_upper == "T" && args.max_h < 12 {
-        adj += 16.0;
     }
     adj
 }
@@ -1385,22 +1446,21 @@ pub fn hold_margin_adjust(
             if best_tspin_lv > 0 {
                 55.0
             } else if combo > 0
-                && ((hold_upper == "T" && alt_tspin_lv > 0 && alt_lines_cleared >= 1)
+                && ((alt_tspin_lv > 0 && alt_lines_cleared >= 1)
                     || (hold_upper == "I" && alt_lines_cleared == 4))
             {
                 -36.0
-            } else if hold_upper == "T" && alt_tspin_lv > 0 && alt_lines_cleared >= 1 {
-                -28.0
+            } else if alt_tspin_lv > 0 && alt_lines_cleared >= 1 {
+                -32.0
             } else if hold_upper == "I" && alt_lines_cleared == 4 {
                 -36.0
-            } else if holes >= 1 || stack_height >= 16 {
+            } else if stack_height >= 16 {
                 0.0
-            } else if hold_upper == "I" {
+            } else if (hold_upper == "T" && stack_height < 14) || (hold_upper == "I" && holes == 0)
+            {
                 18.0
-            } else if hold_upper == "T" && stack_height < 11 {
-                12.0
-            } else if (piece_upper == "I" && hold_upper != "I")
-                || (piece_upper == "T" && hold_upper.is_empty() && stack_height < 11)
+            } else if (piece_upper == "I" && hold_upper != "I" && holes == 0)
+                || (piece_upper == "T" && hold_upper.is_empty() && stack_height < 13)
             {
                 -22.0
             } else {
