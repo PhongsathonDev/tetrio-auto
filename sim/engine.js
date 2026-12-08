@@ -406,6 +406,14 @@ class TetrioSimEngine {
       this.playing = false;
       this.gameoverreason = "topout";
       this.falling = null;
+    } else if (this.falling && !this.fits(this.falling.type, this.falling.r, this.falling.x, this.falling.y)) {
+      this.falling.y -= lines;
+      this.falling.lowestRow = Math.ceil(this.falling.y);
+      if (!this.fits(this.falling.type, this.falling.r, this.falling.x, this.falling.y)) {
+        this.playing = false;
+        this.gameoverreason = "topout";
+        this.falling = null;
+      }
     }
     return lines;
   }

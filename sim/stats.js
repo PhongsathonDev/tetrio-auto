@@ -161,42 +161,47 @@ function saveExportData(filePath, payload) {
         }
       }
     } else {
+      const hasQp = payload.suites.some((s) => s.runs.some((r) => r.quickplay));
       rows.push(
-        "strategy,scenario,seed,reason,timeSec,pps,apm,app,pieces,lines,attack,attackSent,linesCancelled,kpp,finesseFaults,finessePct,tst,tsd,tss,allSpins,quads,pc,surgesFired,maxB2b,maxCombo,endHoles,stuckDrops"
+        "strategy,scenario,seed,reason,timeSec,pps,apm,app,pieces,lines,attack,attackSent,linesCancelled,kpp,finesseFaults,finessePct,tst,tsd,tss,allSpins,quads,pc,surgesFired,maxB2b,maxCombo,endHoles,stuckDrops" +
+          (hasQp ? ",altitude,maxFloor,peakClimbSpeed,kos" : "")
       );
       for (const s of payload.suites) {
         for (const r of s.runs) {
-          rows.push(
-            [
-              s.strategy,
-              s.scenario,
-              r.seed,
-              r.reason,
-              r.timeSec,
-              r.pps,
-              r.apm,
-              r.app,
-              r.pieces,
-              r.lines,
-              r.attack,
-              r.attackSent,
-              r.linesCancelled,
-              r.kpp,
-              r.finesseFaults,
-              r.finessePct,
-              r.tst,
-              r.tsd,
-              r.tss,
-              r.allSpins,
-              r.quads,
-              r.perfectClears,
-              r.surgesFired,
-              r.maxB2b,
-              r.maxCombo,
-              r.endHoles,
-              r.stuckDrops
-            ].join(",")
-          );
+          const base = [
+            s.strategy,
+            s.scenario,
+            r.seed,
+            r.reason,
+            r.timeSec,
+            r.pps,
+            r.apm,
+            r.app,
+            r.pieces,
+            r.lines,
+            r.attack,
+            r.attackSent,
+            r.linesCancelled,
+            r.kpp,
+            r.finesseFaults,
+            r.finessePct,
+            r.tst,
+            r.tsd,
+            r.tss,
+            r.allSpins,
+            r.quads,
+            r.perfectClears,
+            r.surgesFired,
+            r.maxB2b,
+            r.maxCombo,
+            r.endHoles,
+            r.stuckDrops
+          ];
+          if (hasQp) {
+            const q = r.quickplay || {};
+            base.push(q.altitude ?? "", q.maxFloor ?? "", q.peakClimbSpeed ?? "", q.kos ?? "");
+          }
+          rows.push(base.join(","));
         }
       }
     }

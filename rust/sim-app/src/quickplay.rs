@@ -372,5 +372,35 @@ mod tests {
         eng.lock_piece(false);
         assert!(eng.board[eng.total_rows - 1].iter().all(|&v| v == b'#'));
         assert!(eng.board[eng.total_rows - 2].iter().all(|&v| v == b'#'));
+
+        // Fatigue stages 2..5 (9:00..12:00) -> 1.50x mult and 10 total solid rows
+        qp.step(&mut eng, 540_000.0, frame_ms);
+        assert_eq!(qp.fatigue_stage, 2);
+        assert!((qp.garbage_mult - 1.25).abs() < 1e-6);
+        qp.step(&mut eng, 600_000.0, frame_ms);
+        assert_eq!(qp.fatigue_stage, 3);
+        qp.step(&mut eng, 660_000.0, frame_ms);
+        assert_eq!(qp.fatigue_stage, 4);
+        assert!((qp.garbage_mult - 1.50).abs() < 1e-6);
+        qp.step(&mut eng, 720_000.0, frame_ms);
+        assert_eq!(qp.fatigue_stage, 5);
+        for row in &eng.board[(eng.total_rows - 10)..eng.total_rows] {
+            assert!(row.iter().all(|&v| v == b'#'));
+        }
+    }
+
+    #[test]
+    fn quickplay_expert_ignores_cancel_bonus() {
+        let mut eng = TetrioSimEngine::new(&EngineOpts {
+            seed: 7,
+            scenario: "zen",
+            ..Default::default()
+        });
+        let mut qp = QuickPlaySim::new(7, true, Some(0.0), 0.02, 450.0);
+        let frame_ms = 1000.0 / 60.0;
+        eng.stats.lines_cancelled += 20;
+        qp.step(&mut eng, frame_ms, frame_ms);
+        assert!((qp.climb_speed - 1.0).abs() < 1e-6);
+        assert!((qp.altitude - 0.25 * frame_ms / 1000.0).abs() < 1e-6);
     }
 }

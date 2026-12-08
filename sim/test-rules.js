@@ -337,6 +337,28 @@ function runRuleTests() {
     e.lockPiece(false);
     assert(e.board[e.totalRows - 1].every((v) => v === "#"));
     assert(e.board[e.totalRows - 2].every((v) => v === "#"));
+
+    // Fatigue stages 2..5 (9:00..12:00) -> 1.50x mult and 10 total solid rows
+    qp.step(e, 540000, frameMs);
+    assert.strictEqual(qp.fatigueStage, 2);
+    assert(Math.abs(qp.garbageMult - 1.25) < 1e-6);
+    qp.step(e, 600000, frameMs);
+    assert.strictEqual(qp.fatigueStage, 3);
+    qp.step(e, 660000, frameMs);
+    assert.strictEqual(qp.fatigueStage, 4);
+    assert(Math.abs(qp.garbageMult - 1.5) < 1e-6);
+    qp.step(e, 720000, frameMs);
+    assert.strictEqual(qp.fatigueStage, 5);
+    for (let r = e.totalRows - 10; r < e.totalRows; r++) {
+      assert(e.board[r].every((v) => v === "#"));
+    }
+
+    // Expert mode ignores cancel bonus
+    const eExp = new TetrioSimEngine({ seed: 7, scenario: "zen" });
+    const qpExp = new QuickPlaySim(7, { expert: true, incomingApm: 0 });
+    eExp.stats.linesCancelled += 20;
+    qpExp.step(eExp, frameMs, frameMs);
+    assert(Math.abs(qpExp.climbSpeed - 1.0) < 1e-6);
   });
 
   let failed = 0;

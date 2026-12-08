@@ -743,6 +743,18 @@ impl TetrioSimEngine {
             self.playing = false;
             self.gameoverreason = Some("topout");
             self.falling = None;
+        } else if let Some(mut f) = self.falling
+            && !self.fits(f.piece, f.r, f.x, f.y)
+        {
+            f.y -= f64::from(lines);
+            f.lowest_row = f.y.ceil() as i32;
+            if !self.fits(f.piece, f.r, f.x, f.y) {
+                self.playing = false;
+                self.gameoverreason = Some("topout");
+                self.falling = None;
+            } else {
+                self.falling = Some(f);
+            }
         }
         lines
     }
