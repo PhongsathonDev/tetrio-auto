@@ -28,6 +28,8 @@ function aggregateRuns(runs) {
     avgAttack: avg("attack"),
     avgAttackSent: avg("attackSent"),
     avgCancelled: avg("linesCancelled"),
+    avgGarbageReceived: avg("garbageReceived"),
+    avgGarbageCleared: avg("garbageCleared"),
     avgKpp: avg("kpp"),
     avgFinessePct: avg("finessePct"),
     totalFinesseFaults: sum("finesseFaults"),

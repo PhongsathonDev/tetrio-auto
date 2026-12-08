@@ -216,13 +216,39 @@ function createSandbox(engine, cfg) {
   };
 }
 
+const { makeRng } = require("./engine");
+
+function nextAttackPacket(rng) {
+  const u = rng();
+  if (u < 0.12) return 2;
+  if (u < 0.55) return 4;
+  if (u < 0.82) return 5;
+  if (u < 0.94) return 6;
+  return 8;
+}
+
 function makeBotSandbox(engine, cfg) {
   const sb = createSandbox(engine, cfg);
   let virtualNow = 0;
   const frameMs = 1000 / 60;
   const maxMs = (cfg.maxSimSec || 420) * 1000;
+  const incomingApm = Number(cfg.incomingApm) || 0;
+  const incomingDelayMs = cfg.incomingDelayMs != null ? Number(cfg.incomingDelayMs) : 450;
+  const attackRng = makeRng((engine.seed + 303) >>> 0);
+  let nextAttackAt =
+    incomingApm > 0
+      ? Math.min(6000, Math.max(1500, 4500 * (80 / Math.max(20, incomingApm))))
+      : Infinity;
+
   while (engine.playing && virtualNow < maxMs) {
     virtualNow += frameMs;
+    if (incomingApm > 0 && virtualNow >= nextAttackAt) {
+      const lines = nextAttackPacket(attackRng);
+      engine.queueIncomingGarbage(lines, incomingDelayMs, engine.messiness);
+      const baseMs = (lines / incomingApm) * 60000;
+      const jitter = 0.65 + attackRng() * 0.7;
+      nextAttackAt = virtualNow + baseMs * jitter;
+    }
     sb.step(virtualNow);
   }
   return sb.summarize(virtualNow, maxMs);

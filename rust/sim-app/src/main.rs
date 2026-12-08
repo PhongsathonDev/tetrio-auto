@@ -35,6 +35,8 @@ struct CliOpts {
     all_mini_plus: bool,
     cheese_every: i32,
     cheese_lines: i32,
+    incoming_apm: Option<f64>,
+    incoming_delay_ms: f64,
     messiness: f64,
     garbage_cap: i32,
     duel: Option<String>,
@@ -70,6 +72,8 @@ impl Default for CliOpts {
             all_mini_plus: true,
             cheese_every: 9,
             cheese_lines: 2,
+            incoming_apm: None,
+            incoming_delay_ms: 450.0,
             messiness: 0.7,
             garbage_cap: 8,
             duel: None,
@@ -113,6 +117,10 @@ fn parse_args() -> CliOpts {
             }
             "--cheese-every" => o.cheese_every = next(&mut i).parse().unwrap_or(o.cheese_every),
             "--cheese-lines" => o.cheese_lines = next(&mut i).parse().unwrap_or(o.cheese_lines),
+            "--incoming-apm" => o.incoming_apm = next(&mut i).parse().ok(),
+            "--incoming-delay" => {
+                o.incoming_delay_ms = next(&mut i).parse().unwrap_or(o.incoming_delay_ms);
+            }
             "--messiness" => o.messiness = next(&mut i).parse().unwrap_or(o.messiness),
             "--garbage-cap" => o.garbage_cap = next(&mut i).parse().unwrap_or(o.garbage_cap),
             "--lookahead" => o.lookahead = next(&mut i) != "0",
@@ -283,14 +291,33 @@ fn summarize_run(
     }
 }
 
+fn next_attack_packet(rng: &mut rules::Rng) -> i32 {
+    let u = rng.next_f64();
+    if u < 0.12 {
+        2
+    } else if u < 0.55 {
+        4
+    } else if u < 0.82 {
+        5
+    } else if u < 0.94 {
+        6
+    } else {
+        8
+    }
+}
+
 fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
     let scen: &'static str = match opts.scenario.as_str() {
         "cheese" => "cheese",
         "zen" => "zen",
+        "vs" | "attacked" => "vs",
         "timed" | "blitz" => "timed",
         _ => "40l",
     };
-    let is_timed = scen == "timed";
+    let is_timed = scen == "timed" || scen == "vs";
+    let incoming_apm = opts
+        .incoming_apm
+        .unwrap_or(if scen == "vs" { 80.0 } else { 0.0 });
     let max_pieces = if is_timed && !opts.max_pieces_set {
         10_000
     } else {
@@ -329,9 +356,22 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
         .unwrap_or(if is_timed { 120.0 } else { 420.0 })
         * 1000.0;
     let mut virtual_now = 0.0;
+    let mut attack_rng = rules::Rng::new(seed.wrapping_add(303));
+    let mut next_attack_at = if incoming_apm > 0.0 {
+        (4500.0 * (80.0 / incoming_apm.max(20.0))).clamp(1500.0, 6000.0)
+    } else {
+        f64::INFINITY
+    };
 
     while eng.playing && virtual_now < max_ms {
         virtual_now += frame_ms;
+        if incoming_apm > 0.0 && virtual_now >= next_attack_at {
+            let lines = next_attack_packet(&mut attack_rng);
+            eng.queue_incoming_garbage(lines, opts.incoming_delay_ms, opts.messiness);
+            let base_ms = (f64::from(lines) / incoming_apm) * 60_000.0;
+            let jitter = 0.65 + attack_rng.next_f64() * 0.70;
+            next_attack_at = virtual_now + base_ms * jitter;
+        }
         while bot.next_loop_at <= virtual_now {
             let t = bot.next_loop_at;
             bot.tick(&mut eng, t);
@@ -363,6 +403,8 @@ struct SuiteSummary {
     avg_attack: f64,
     avg_attack_sent: f64,
     avg_cancelled: f64,
+    avg_garbage_received: f64,
+    avg_garbage_cleared: f64,
     avg_kpp: f64,
     avg_finesse_pct: f64,
     total_finesse_faults: i32,
@@ -409,6 +451,8 @@ fn aggregate(strategy: &str, opts: &CliOpts, wall_ms: u128, runs: Vec<RunResult>
         avg_attack: avg(|r| f64::from(r.attack)),
         avg_attack_sent: avg(|r| f64::from(r.attack_sent)),
         avg_cancelled: avg(|r| f64::from(r.lines_cancelled)),
+        avg_garbage_received: avg(|r| f64::from(r.garbage_received)),
+        avg_garbage_cleared: avg(|r| f64::from(r.garbage_cleared)),
         avg_kpp: avg(|r| r.kpp),
         avg_finesse_pct: avg(|r| r.finesse_pct),
         total_finesse_faults: sum_i(|r| r.finesse_faults),
@@ -474,6 +518,8 @@ struct DuelPlayerAgg {
     avg_apm: f64,
     avg_attack_sent: f64,
     avg_cancelled: f64,
+    avg_garbage_received: f64,
+    avg_garbage_cleared: f64,
     avg_kpp: f64,
     avg_max_b2b: f64,
     total_surges: i32,
@@ -618,6 +664,18 @@ fn agg_duel_player(cfg: &BotCfg, runs: &[&RunResult]) -> DuelPlayerAgg {
         avg_cancelled: round2(
             runs.iter()
                 .map(|r| f64::from(r.lines_cancelled))
+                .sum::<f64>()
+                / n,
+        ),
+        avg_garbage_received: round2(
+            runs.iter()
+                .map(|r| f64::from(r.garbage_received))
+                .sum::<f64>()
+                / n,
+        ),
+        avg_garbage_cleared: round2(
+            runs.iter()
+                .map(|r| f64::from(r.garbage_cleared))
                 .sum::<f64>()
                 / n,
         ),
@@ -792,8 +850,13 @@ fn main() {
 
         if opts.verbose && !opts.json {
             for r in &runs {
+                let g_info = if r.garbage_received > 0 || r.lines_cancelled > 0 {
+                    format!(" recv={} canc={}", r.garbage_received, r.lines_cancelled)
+                } else {
+                    String::new()
+                };
                 println!(
-                    "  [{} seed={}] {} t={}s pps={} apm={} kpp={} fin={}% L={} P={} TST={} TSD={} TSS={} AllSpin={} Q={} PC={} atk={} b2b={} surge={} holes={}",
+                    "  [{} seed={}] {} t={}s pps={} apm={} kpp={} fin={}% L={} P={} TST={} TSD={} TSS={} AllSpin={} Q={} PC={} atk={} b2b={} surge={} holes={}{}",
                     strategy,
                     r.seed,
                     r.reason,
@@ -813,15 +876,24 @@ fn main() {
                     r.attack,
                     r.max_b2b,
                     r.surges_fired,
-                    r.end_holes
+                    r.end_holes,
+                    g_info
                 );
             }
         }
 
         let summary = aggregate(strategy, &opts, wall_ms, runs);
         if !opts.json {
+            let g_sum = if summary.avg_garbage_received > 0.0 || summary.avg_cancelled > 0.0 {
+                format!(
+                    ", avgRecv: {}, avgCanc: {}",
+                    summary.avg_garbage_received, summary.avg_cancelled
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "{{ strategy: '{}', scenario: '{}', mode: '{}', gravity: {}, games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, totalSurges: {}, totalSurgeLines: {}, topouts: {}, stuckDrops: {} }}",
+                "{{ strategy: '{}', scenario: '{}', mode: '{}', gravity: {}, games: {}, wallMs: {}, avgTimeSec: {}, avgPps: {}, avgApm: {}, avgLines: {}, avgAttack: {}, avgKpp: {}, avgFinessePct: {}, totalTST: {}, totalTSD: {}, totalTSS: {}, totalQuads: {}, avgMaxB2B: {}, totalSurges: {}, totalSurgeLines: {}{}, topouts: {}, stuckDrops: {} }}",
                 summary.strategy,
                 summary.scenario,
                 summary.mode,
@@ -842,6 +914,7 @@ fn main() {
                 summary.avg_max_b2b,
                 summary.total_surges,
                 summary.total_surge_lines,
+                g_sum,
                 summary.topouts,
                 summary.stuck_drops
             );
