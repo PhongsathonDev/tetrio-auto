@@ -1,9 +1,9 @@
 # TETR.IO Auto
 
-![Version](https://img.shields.io/badge/version-1.17.7-blue?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.17.7-blue?style=flat-square)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-green?style=flat-square)
-![Browser](https://img.shields.io/badge/Browser-Chrome%20%7C%20Edge-orange?style=flat-square)
-![Simulator](https://img.shields.io/badge/Simulator-Rust%20%2B%20Node.js%20(60%20FPS)-red?style=flat-square)
+![Browser](https://img.shields.io/badge/Browser-Chrome_Edge-orange?style=flat-square)
+![Simulator](https://img.shields.io/badge/Simulator-Rust_Node.js-red?style=flat-square)
 
 A TETR.IO auto-play bot (Chrome and Edge Manifest V3 extension) paired with a 60 FPS offline physics simulator in Rust and Node.js. It reads `gsm.board` and `gsm.falling` directly from the game client and queues inputs into TETR.IO's internal `esm` system without OCR or screen capture.
 
