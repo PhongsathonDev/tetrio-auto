@@ -905,6 +905,7 @@ impl BotPlayer {
                             stack_height,
                             holes,
                             self.b2b,
+                            self.combo,
                         );
                         let extra_cancel_adj = if pending_garbage >= 4
                             && best.lines_cleared == 0
