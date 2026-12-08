@@ -659,10 +659,20 @@ fn find_reachable_placements(
     while let Some(cur) = queue.pop_front() {
         let cur_cells = &cells_rot[cur.r];
         let ly = drop_by(board, cur_cells, cur.x, cur.y, h);
-        let tspin_lv = if gctx.allow_floor_tspin && is_t && cur.last_rot && ly == cur.y {
-            t_centers[cur.r].map_or(0, |tc| {
-                check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
-            })
+        let tspin_lv = if gctx.allow_floor_tspin && cur.last_rot && ly == cur.y {
+            if is_t {
+                t_centers[cur.r].map_or(0, |tc| {
+                    check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
+                })
+            } else if piece != Piece::O
+                && !board.fits(cur_cells, cur.x - 1, ly)
+                && !board.fits(cur_cells, cur.x + 1, ly)
+                && !board.fits(cur_cells, cur.x, ly - 1)
+            {
+                1
+            } else {
+                0
+            }
         } else {
             0
         };

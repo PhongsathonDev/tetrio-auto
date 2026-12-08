@@ -698,10 +698,20 @@
       const cur = queue[qHead++];
       const curCells = cellsRot[cur.r];
       const ly = dropBy(board, curCells, cur.x, cur.y, h);
-      const tspinLv =
-        allowFloorTSpin && isT && cur.lastRot && ly === cur.y && tCenters[cur.r]
-          ? checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90)
-          : 0;
+      let tspinLv = 0;
+      if (allowFloorTSpin && cur.lastRot && ly === cur.y) {
+        if (isT && tCenters[cur.r]) {
+          tspinLv = checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90);
+        } else if (!isT && pieceType !== "O") {
+          if (
+            !fits(board, curCells, cur.x - 1, ly) &&
+            !fits(board, curCells, cur.x + 1, ly) &&
+            !fits(board, curCells, cur.x, ly - 1)
+          ) {
+            tspinLv = 1;
+          }
+        }
+      }
       record(cur.r, cur.x, ly, tspinLv, cur.path, cur.rotCount);
 
       if (cur.path.length >= maxPathLen) continue;

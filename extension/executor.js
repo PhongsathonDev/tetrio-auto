@@ -697,6 +697,10 @@
             }
             bot.b2b = 0;
           }
+          if (web && typeof web.btb === "number") {
+            if (web.btb > 0 && bot.b2b === 0) bot.b2b = web.btb;
+            else if (web.btb === 0 && bot.b2b > 1) bot.b2b = 0;
+          }
           if (bot.b2b > log.maxB2B) log.maxB2B = bot.b2b;
           if (log.events.length < 60) {
             const m = S.board ? boardMetrics(S.board) : { stackHeight: 0, holes: 0 };

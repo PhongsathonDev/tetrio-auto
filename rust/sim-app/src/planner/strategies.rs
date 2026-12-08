@@ -761,7 +761,7 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         score_tsd_targets(args.board, args.holes, 1)
     };
     let in_emergency =
-        !(slots > 0 && args.holes <= 3 && ch_h < 16) && (ch_h >= 15 || ch >= 5 || args.holes >= 6);
+        !(slots > 0 && args.holes <= 3 && ch_h < 18) && (ch_h >= 18 || ch >= 7 || args.holes >= 8);
 
     if in_emergency {
         let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
@@ -770,8 +770,8 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.lc > 0 && args.combo > 0 {
             adj += f64::from(args.combo.min(8)) * 12.0;
         }
-        if args.b2b >= 2 && ch_h < 14 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= 36.0;
+        if args.b2b >= 2 && ch_h < 17 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
+            adj -= 48.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
@@ -789,27 +789,27 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         return adj;
     }
 
-    let b2b_boost = f64::from(args.b2b.min(12)) * 5.0;
+    let b2b_boost = f64::from(args.b2b.min(16)) * 6.0;
     let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
     let mut adj = if args.tspin == 2 && args.lc >= 2 {
-        (if args.lc == 3 { 160.0 } else { 142.0 }) + b2b_boost
+        (if args.lc == 3 { 165.0 } else { 148.0 }) + b2b_boost
     } else if args.tspin == 2 && args.lc == 1 {
-        104.0 + b2b_boost
+        108.0 + b2b_boost
     } else if args.tspin == 1 && args.lc >= 1 {
-        (if args.lc >= 2 { 88.0 } else { 78.0 })
-            + if args.b2b > 0 { 32.0 } else { 16.0 }
-            + if args.combo > 0 { 22.0 } else { 0.0 }
+        (if args.lc >= 2 { 96.0 } else { 88.0 })
+            + if args.b2b > 0 { 36.0 } else { 20.0 }
+            + if args.combo > 0 { 28.0 } else { 0.0 }
     } else if args.lc == 4 {
-        122.0 + b2b_boost
+        128.0 + b2b_boost
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            -520.0
-        } else if args.combo >= 2 && (args.holes > 0 || ch_h >= 13) {
-            f64::from(args.combo.min(8)) * 10.0 + f64::from(args.lc) * 8.0
-        } else if args.holes <= 2 && args.max_h < 16 {
-            -(130.0 + f64::from(args.lc) * 12.0)
+            -650.0
+        } else if args.holes == 0 && ch_h < 12 {
+            -(160.0 + f64::from(args.lc) * 14.0)
+        } else if args.holes < ch {
+            f64::from(ch - args.holes) * 14.0
         } else {
-            -35.0
+            -20.0
         }
     } else {
         0.0
