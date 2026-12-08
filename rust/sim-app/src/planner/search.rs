@@ -504,7 +504,7 @@ fn find_placements_inner(
             }
         }
     } else if cfg.allow_tspin
-        && cfg.strat == StrategyKind::B2bCombo
+        && matches!(cfg.strat, StrategyKind::B2bCombo | StrategyKind::QuickPlay)
         && prev_m.1 > 0
         && piece != Piece::O
         && piece != Piece::I
@@ -904,7 +904,7 @@ fn best_1ply_score(
         allow_tspin: strat.allow_tspin()
             && allow_ts
             && (piece == Piece::T
-                || (strat == StrategyKind::B2bCombo
+                || (matches!(strat, StrategyKind::B2bCombo | StrategyKind::QuickPlay)
                     && piece != Piece::O
                     && piece != Piece::I
                     && board.metrics().1 > 0)),
@@ -987,7 +987,7 @@ fn eval_2ply_or_3ply(
         allow_tspin: strat.allow_tspin()
             && allow_ts
             && (p2 == Piece::T
-                || (strat == StrategyKind::B2bCombo
+                || (matches!(strat, StrategyKind::B2bCombo | StrategyKind::QuickPlay)
                     && p2 != Piece::O
                     && p2 != Piece::I
                     && board.metrics().1 > 0)),
@@ -1367,8 +1367,8 @@ pub fn choose_placement_traced(
         }
 
         let base_beam = if is_human { style_cfg.beam } else { 8 };
-        let pc_boost = if (strat == StrategyKind::AllClear && stack_height <= 6
-            || strat == StrategyKind::B2bCombo)
+        let is_b2b_engine = matches!(strat, StrategyKind::B2bCombo | StrategyKind::QuickPlay);
+        let pc_boost = if (strat == StrategyKind::AllClear && stack_height <= 6 || is_b2b_engine)
             && high_g_fall.is_none()
         {
             2
@@ -1385,7 +1385,7 @@ pub fn choose_placement_traced(
 
         let (beam3_cap, beam2, beam4_cap, beam3) = if high_g_fall.is_some()
             || base_beam < 5
-            || (is_hold_eval && strat != StrategyKind::AllClear && strat != StrategyKind::B2bCombo)
+            || (is_hold_eval && strat != StrategyKind::AllClear && !is_b2b_engine)
         {
             (0, 0, 0, 0)
         } else if strat == StrategyKind::AllClear && stack_height <= 6 {
@@ -1395,7 +1395,7 @@ pub fn choose_placement_traced(
                 0,
                 0,
             )
-        } else if strat == StrategyKind::B2bCombo {
+        } else if is_b2b_engine {
             if is_hold_eval {
                 (limit.min(4), 2, 0, 0)
             } else {

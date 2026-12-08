@@ -1425,6 +1425,237 @@
         if (pieceUpper === "T" && !holdUpper && stackHeight < 13) return -22;
         return 0;
       }
+    },
+
+    quickplay: {
+      label: "Quick Play 5000+",
+      allowTSpin: true,
+      isWellCol: (c, w) => c === w - 1,
+      weightScale: { holes: 0.95, wells: 1.32, landing: 1.06 },
+      scoreAdjust({
+        board,
+        w,
+        h,
+        linesCleared,
+        holes,
+        coveredBlocks,
+        maxHeight,
+        colHeights,
+        placedInCol,
+        tspin,
+        combo,
+        b2b,
+        pieceType,
+        holdUpper,
+        prevHoles,
+        prevStackHeight,
+        pendingGarbage
+      }) {
+        const wc = w - 1;
+        const ch = prevHoles >= 0 ? prevHoles : holes;
+        const chH = prevStackHeight >= 0 ? prevStackHeight : maxHeight;
+        let spawnH = 0;
+        for (let c = 3; c <= 6 && c < w; c++) {
+          if (colHeights[c] > spawnH) spawnH = colHeights[c];
+        }
+        const pg = Math.max(0, pendingGarbage || 0);
+        const isTPiece = pieceType === "T";
+        const isAllMini = tspin > 0 && !isTPiece;
+        const hasSurge = b2b >= 5;
+        const surgeLines = hasSurge ? Math.min(16, b2b - 1) : 0;
+
+        // 1. Controlled Surge Release: cash out charged Surge when pressured, under heavy garbage, or >= 8 B2B.
+        const shouldRelease =
+          hasSurge &&
+          (spawnH >= 12 ||
+            chH >= 11 ||
+            ch >= 4 ||
+            holes >= 5 ||
+            (pg >= 4 && chH >= 9) ||
+            b2b >= 8);
+
+        if (shouldRelease) {
+          const isB2bClear = linesCleared === 4 || (tspin > 0 && linesCleared > 0);
+          let adj = 0;
+          if (!isAllMini && tspin === 2 && linesCleared >= 2) {
+            adj = (linesCleared === 3 ? 145 : 118) + 16;
+          } else if (!isAllMini && tspin === 2 && linesCleared === 1) {
+            adj = 68;
+          } else if (tspin > 0 && linesCleared >= 1) {
+            if (isAllMini) adj = linesCleared >= 2 ? 48 : 12;
+            else adj = linesCleared >= 2 ? 58 : 42;
+          } else if (linesCleared === 4) {
+            adj = 98;
+          } else if (linesCleared > 0 && !isB2bClear) {
+            adj = surgeLines * 16 + linesCleared * 28;
+          }
+          if (linesCleared > 0 && combo > 0) {
+            adj += Math.min(8, combo) * 12;
+          }
+          if (prevHoles >= 0) {
+            if (holes < ch) adj += (ch - holes) * 24;
+            else if (holes > ch) adj -= (holes - ch) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.45;
+          return adj;
+        }
+
+        const tsd =
+          maxHeight >= 16
+            ? { adj: 0, tSlots: 0, tBases: 0, wellEdgeSlot: false }
+            : scoreTSDTargets(board, w, h, holes, true, 1);
+
+        let solidCnt = 0;
+        for (let r = h - 1; r >= 0; r--) {
+          if (board[r] && board[r][0] === 2 && board[r].every((v) => v === 2)) solidCnt++;
+          else break;
+        }
+        const safeH = Math.max(7, 11 - Math.min(4, solidCnt));
+
+        // 2. Emergency Survival / Downstack mode
+        const inEmergency =
+          !(tsd.tSlots > 0 && holes <= 2 && chH < safeH && solidCnt < 2) &&
+          (spawnH >= safeH + 1 ||
+            chH >= safeH ||
+            ch >= 4 ||
+            holes >= 6 ||
+            (ch >= 3 && chH >= safeH - 2) ||
+            (pg >= 5 && chH >= safeH - 1));
+
+        if (inEmergency) {
+          const effTs = isAllMini && linesCleared === 1 && (b2b < 3 || holes > ch) ? 0 : tspin;
+          let adj = 0;
+          if (effTs === 2 && linesCleared >= 2) {
+            adj = (linesCleared === 3 ? 118 : 96) + (b2b > 0 ? 14 : 0);
+          } else if (effTs === 2 && linesCleared === 1) {
+            adj = 52 + (b2b > 0 ? 10 : 0);
+          } else if (effTs === 1 && linesCleared >= 1) {
+            adj = 24;
+          } else if (linesCleared === 4) {
+            adj = 74 + (b2b > 0 ? 16 : 0);
+          }
+          adj += linesCleared * (chH >= safeH + 2 || solidCnt >= 2 ? 25 : 15);
+          if (b2b === 4 && chH < safeH && (linesCleared === 4 || (tspin > 0 && linesCleared > 0))) {
+            adj += 32;
+          }
+          if (isAllMini && linesCleared >= 2 && holes <= ch) {
+            adj += 36;
+          }
+          if (linesCleared > 0 && combo > 0) {
+            adj += Math.min(8, combo) * 11;
+          }
+          if (
+            b2b >= 2 &&
+            chH < safeH &&
+            solidCnt < 2 &&
+            pg < 5 &&
+            linesCleared > 0 &&
+            linesCleared < 4 &&
+            tspin === 0
+          ) {
+            adj -= b2b >= 4 ? 85 : 55;
+          }
+          if (prevHoles >= 0) {
+            if (holes < ch) adj += (ch - holes) * 24;
+            else if (holes > ch && tsd.tSlots === 0) adj -= (holes - ch) * 18;
+          }
+          if (coveredBlocks > 0) adj -= coveredBlocks * 1.45;
+          if (chH < safeH + 1 && solidCnt < 2 && tsd.tSlots > 0 && holes <= ch + 1) {
+            adj += tsd.adj * 0.72;
+          }
+          return adj;
+        }
+
+        // 3. Offense / B2B-Surge Engine
+        const b2bBoost = Math.min(10, b2b) * 5.5;
+        const rushSurge = b2b === 4 ? 32 : 0;
+        const b2bBreakPen = b2b >= 2 ? -150 : b2b >= 1 ? -90 : -12;
+        const effTs = isAllMini && linesCleared === 1 && (b2b < 2 || holes > ch) ? 0 : tspin;
+        const isB2bClear = linesCleared === 4 || (effTs > 0 && linesCleared > 0);
+
+        let adj = 0;
+        if (effTs === 2 && linesCleared >= 2) {
+          adj = (linesCleared === 3 ? 142 : 118) + b2bBoost + rushSurge + (b2b > 0 ? 16 : 0);
+        } else if (effTs === 2 && linesCleared === 1) {
+          adj = 44 + (b2b > 0 ? 18 : 0);
+        } else if (effTs === 1 && linesCleared >= 1) {
+          adj = 20 + (b2b > 0 ? 10 : 0);
+        } else if (linesCleared === 4) {
+          adj = 104 + b2bBoost + rushSurge + (b2b > 0 ? 14 : 0);
+        } else if (linesCleared > 0) {
+          adj = b2b > 0 ? b2bBreakPen : linesCleared * 10 - (holes === 0 && maxHeight < 11 ? 30 : 0);
+        }
+
+        if (isAllMini && linesCleared >= 1) {
+          if (holes > ch) adj -= 38;
+          else if (linesCleared >= 2) adj += 40 + b2bBoost * 0.5;
+          else if (b2b >= 2 && holes < ch) adj += 28;
+        }
+        if (isTPiece && tspin === 0 && linesCleared > 0) {
+          adj -= 45;
+        }
+        if (isB2bClear && holes < ch) {
+          adj += (ch - holes) * 48;
+        } else if (isB2bClear) {
+          adj += 16;
+        }
+        if (isB2bClear && combo > 0) {
+          adj += 16 + Math.min(8, combo) * 12;
+        }
+        if (ch === 0 && chH < 15) {
+          if (colHeights[wc] === 0) adj += 26;
+          if (placedInCol(wc) && linesCleared < 4 && colHeights[wc] <= 2) {
+            adj -= b2b > 0 ? 190 : 75;
+          }
+        }
+        if (holes === 0) adj += 22;
+        if (linesCleared === 0 && holes > ch && tsd.tSlots === 0) {
+          adj -= (holes - ch) * 20;
+        }
+        if (coveredBlocks > 0) adj -= coveredBlocks * 1.65;
+        if (maxHeight < 15) {
+          const tsdScale =
+            holdUpper === "T" || isTPiece
+              ? holes <= ch + 1
+                ? 1.15
+                : 0.72
+              : holes <= ch
+              ? 0.92
+              : 0.48;
+          adj += tsd.adj * tsdScale;
+        }
+        if (tsd.tSlots > 0 && holes <= ch + 2) {
+          if (tsd.wellEdgeSlot) adj += 12;
+          if (holdUpper === "T") adj += 22;
+        }
+        return adj;
+      },
+      holdMarginAdjust({
+        pieceUpper,
+        holdUpper,
+        b2b,
+        bestTspinLv,
+        altTspinLv,
+        altLinesCleared,
+        stackHeight,
+        holes
+      }) {
+        if (bestTspinLv > 0) return 44;
+        if (
+          holdUpper === "T" &&
+          (altTspinLv === 2 || (altTspinLv === 1 && b2b >= 2 && altLinesCleared >= 1))
+        ) {
+          return -20;
+        }
+        if (holdUpper === "I" && altLinesCleared === 4) return -16;
+        if ((holes >= 3 || stackHeight >= 12) && b2b < 5) {
+          return holdUpper === "T" ? 12 : 0;
+        }
+        if (holdUpper === "T") return 28;
+        if (pieceUpper === "T") return !holdUpper ? -28 : -18;
+        if (holdUpper === "I") return 20;
+        return 0;
+      }
     }
   };
 })();

@@ -219,12 +219,13 @@ pub(super) fn eval_board_inner(
     }
 
     let (sh_base, sw_base, sl) = ctx.strat.scales();
-    let sh = if ctx.strat == StrategyKind::B2bCombo && ctx.prev_holes == 0 {
+    let is_b2b_engine = ctx.strat == StrategyKind::B2bCombo;
+    let sh = if is_b2b_engine && ctx.prev_holes == 0 {
         5.50
     } else {
         sh_base
     };
-    let sw = if ctx.strat == StrategyKind::B2bCombo && holes > 0 {
+    let sw = if is_b2b_engine && holes > 0 {
         sw_base * 0.35
     } else {
         sw_base
@@ -254,6 +255,7 @@ pub(super) fn eval_board_inner(
         hold_upper: ctx.hold_upper,
         prev_holes: ctx.prev_holes,
         prev_stack_h: ctx.prev_stack_h,
+        pending_garbage: ctx.pending_garbage,
     });
 
     if ctx.pending_garbage > 0 {

@@ -12,6 +12,7 @@ pub enum StrategyKind {
     AllClear,
     Zenith,
     B2bCombo,
+    QuickPlay,
 }
 
 impl StrategyKind {
@@ -26,6 +27,7 @@ impl StrategyKind {
             "allclear" => Self::AllClear,
             "zenith" => Self::Zenith,
             "b2bcombo" => Self::B2bCombo,
+            "quickplay" => Self::QuickPlay,
             _ => Self::Clean,
         }
     }
@@ -42,6 +44,7 @@ impl StrategyKind {
             Self::AllClear => "allclear",
             Self::Zenith => "zenith",
             Self::B2bCombo => "b2bcombo",
+            Self::QuickPlay => "quickplay",
         }
     }
 
@@ -56,6 +59,7 @@ impl StrategyKind {
                 | Self::AllClear
                 | Self::Zenith
                 | Self::B2bCombo
+                | Self::QuickPlay
         )
     }
 
@@ -67,7 +71,7 @@ impl StrategyKind {
         match self {
             Self::Tetris | Self::Hybrid | Self::Surge => c == w - 1,
             Self::Zenith => c == w.saturating_sub(4),
-            Self::B2bCombo => c == w - 1,
+            Self::B2bCombo | Self::QuickPlay => c == w - 1,
             _ => false,
         }
     }
@@ -84,6 +88,7 @@ impl StrategyKind {
             Self::AllClear => (1.55, 1.15, 0.18),
             Self::Zenith => (0.94, 0.85, 1.0),
             Self::B2bCombo => (0.96, 1.35, 1.08),
+            Self::QuickPlay => (0.95, 1.32, 1.06),
         }
     }
 }
@@ -307,6 +312,7 @@ pub(super) struct StrategyScoreArgs<'a> {
     pub hold_upper: &'a str,
     pub prev_holes: i32,
     pub prev_stack_h: i32,
+    pub pending_garbage: i32,
 }
 
 pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
@@ -740,6 +746,7 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
         StrategyKind::AllClear => score_allclear(args),
         StrategyKind::Zenith => score_zenith(args),
         StrategyKind::B2bCombo => score_b2bcombo(args),
+        StrategyKind::QuickPlay => score_quickplay(args),
     }
 }
 
@@ -968,6 +975,221 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         adj += tsd_adj * 1.15;
     }
     if slots > 0 && args.holes <= ch + 2 {
+        if well_edge {
+            adj += 12.0;
+        }
+        if args.hold_upper == "T" {
+            adj += 22.0;
+        }
+    }
+    adj
+}
+
+fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
+    let w = args.board.w;
+    let wc = w - 1;
+    let ch = if args.prev_holes >= 0 {
+        args.prev_holes
+    } else {
+        args.holes
+    };
+    let ch_h = if args.prev_stack_h >= 0 {
+        args.prev_stack_h
+    } else {
+        args.max_h
+    };
+    let spawn_h = args.col_heights[3..=6].iter().copied().max().unwrap_or(0);
+    let pg = args.pending_garbage.max(0);
+    let is_t_piece = args.piece_upper == "T";
+    let is_all_mini = args.tspin > 0 && !is_t_piece;
+    let has_surge = args.b2b >= 5;
+    let surge_lines = if has_surge {
+        f64::from((args.b2b - 1).min(16))
+    } else {
+        0.0
+    };
+
+    // 1. Controlled Surge Release: cash out charged Surge when pressured, under heavy garbage, or >= 8 B2B.
+    let should_release = has_surge
+        && (spawn_h >= 12
+            || ch_h >= 11
+            || ch >= 4
+            || args.holes >= 5
+            || (pg >= 4 && ch_h >= 9)
+            || (args.b2b >= 6 && (ch >= 3 || ch_h >= 10 || pg >= 3))
+            || args.b2b >= 8);
+
+    if should_release {
+        let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
+        let mut adj = if !is_all_mini && args.tspin == 2 && args.lc >= 2 {
+            (if args.lc == 3 { 145.0 } else { 118.0 }) + 16.0
+        } else if !is_all_mini && args.tspin == 2 && args.lc == 1 {
+            68.0
+        } else if args.tspin > 0 && args.lc >= 1 {
+            if is_all_mini {
+                if args.lc >= 2 { 48.0 } else { 12.0 }
+            } else if args.lc >= 2 {
+                58.0
+            } else {
+                42.0
+            }
+        } else if args.lc == 4 {
+            98.0
+        } else if args.lc > 0 && !is_b2b_clear {
+            surge_lines * 16.0 + f64::from(args.lc) * 28.0
+        } else {
+            0.0
+        };
+        if args.lc > 0 && args.combo > 0 {
+            adj += f64::from(args.combo.min(8)) * 12.0;
+        }
+        if args.prev_holes >= 0 {
+            if args.holes < ch {
+                adj += f64::from(ch - args.holes) * 24.0;
+            } else if args.holes > ch {
+                adj -= f64::from(args.holes - ch) * 18.0;
+            }
+        }
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 1.45;
+        }
+        return adj;
+    }
+
+    let (tsd_adj, slots, well_edge) = if args.max_h >= 16 {
+        (0.0, 0, false)
+    } else {
+        score_tsd_targets(args.board, args.holes, 1)
+    };
+
+    let solid_cnt = args.board.solid_rows.count_ones() as i32;
+    let safe_h = (11 - solid_cnt.min(4)).max(7);
+
+    // 2. Emergency Survival / Downstack mode (hybrid's proven F10 survival + Fatigue solid-row adaptation).
+    let in_emergency = !(slots > 0 && args.holes <= 2 && ch_h < safe_h && solid_cnt < 2)
+        && (spawn_h > safe_h
+            || ch_h >= safe_h
+            || ch >= 4
+            || args.holes >= 6
+            || (ch >= 3 && ch_h >= safe_h - 2)
+            || (pg >= 5 && ch_h >= safe_h - 1));
+
+    if in_emergency {
+        let p = [96.0, 118.0, 52.0, 24.0, 74.0, 14.0, 16.0, 10.0, 0.0, 0.0];
+        let rush_s = if args.b2b == 4 && ch_h < safe_h {
+            32.0
+        } else {
+            0.0
+        };
+        let mut adj = score_clear(
+            if is_all_mini && args.lc == 1 && (args.b2b < 3 || args.holes > ch) {
+                0
+            } else {
+                args.tspin
+            },
+            args.lc,
+            args.b2b,
+            args.holes,
+            args.max_h,
+            &p,
+        ) + f64::from(args.lc)
+            * if ch_h >= safe_h + 2 || solid_cnt >= 2 {
+                25.0
+            } else {
+                15.0
+            }
+            + if args.lc == 4 || (args.tspin > 0 && args.lc > 0) {
+                rush_s
+            } else {
+                0.0
+            };
+        if is_all_mini && args.lc >= 2 && args.holes <= ch {
+            adj += 36.0;
+        }
+        if args.lc > 0 && args.combo > 0 {
+            adj += f64::from(args.combo.min(8)) * 11.0;
+        }
+        if args.b2b >= 2
+            && ch_h < safe_h
+            && solid_cnt < 2
+            && pg < 5
+            && args.lc > 0
+            && args.lc < 4
+            && args.tspin == 0
+        {
+            adj -= if args.b2b >= 4 { 85.0 } else { 55.0 };
+        }
+        if args.prev_holes >= 0 {
+            if args.holes < ch {
+                adj += f64::from(ch - args.holes) * 24.0;
+            } else if args.holes > ch && slots == 0 {
+                adj -= f64::from(args.holes - ch) * 18.0;
+            }
+        }
+        if args.covered_blocks > 0 {
+            adj -= f64::from(args.covered_blocks) * 1.45;
+        }
+        if ch_h < safe_h + 1 && solid_cnt < 2 && slots > 0 && args.holes <= ch + 1 {
+            adj += tsd_adj * 0.72;
+        }
+        return adj;
+    }
+
+    // 3. Offense / B2B-Surge Engine: build TSDs + Quads + clean All-Mini+ into Surge!
+    let b2b_boost = f64::from(args.b2b.min(10)) * 5.5;
+    let rush_surge = if args.b2b == 4 { 32.0 } else { 0.0 };
+    let b2b_break_pen = if args.b2b >= 2 {
+        -150.0
+    } else if args.b2b >= 1 {
+        -90.0
+    } else {
+        -12.0
+    };
+    let p = [
+        118.0 + b2b_boost + rush_surge,
+        142.0 + b2b_boost + rush_surge,
+        44.0,
+        20.0,
+        104.0 + b2b_boost + rush_surge,
+        16.0,
+        18.0,
+        10.0,
+        b2b_break_pen,
+        14.0,
+    ];
+    let mut adj = score_clear(
+        if is_all_mini && args.lc == 1 && (args.b2b < 2 || args.holes > ch) {
+            0
+        } else {
+            args.tspin
+        },
+        args.lc,
+        args.b2b,
+        args.holes,
+        args.max_h,
+        &p,
+    );
+    if is_all_mini && args.lc >= 1 {
+        if args.holes > ch {
+            adj -= 38.0;
+        } else if args.lc >= 2 {
+            adj += 40.0 + b2b_boost * 0.5;
+        } else if args.b2b >= 2 && args.holes < ch {
+            adj += 28.0;
+        }
+    }
+    if is_t_piece && args.tspin == 0 && args.lc > 0 {
+        adj -= 45.0;
+    }
+    if args.col_heights[wc] == 0 {
+        adj += 14.0;
+    }
+    let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
+    if placed_in_well && slots == 0 && args.lc < 4 && args.tspin == 0 {
+        adj -= if args.holes == 0 { 22.0 } else { 12.0 };
+    }
+    adj += tsd_adj;
+    if slots > 0 && args.holes <= 2 {
         if well_edge {
             adj += 12.0;
         }
@@ -1442,6 +1664,27 @@ pub fn hold_margin_adjust(
                 0.0
             }
         }
+        StrategyKind::QuickPlay => {
+            if best_tspin_lv > 0 {
+                44.0
+            } else if hold_upper == "T"
+                && (alt_tspin_lv == 2 || (alt_tspin_lv == 1 && b2b >= 2 && alt_lines_cleared >= 1))
+            {
+                -20.0
+            } else if hold_upper == "I" && alt_lines_cleared == 4 {
+                -16.0
+            } else if (holes >= 3 || stack_height >= 12) && b2b < 5 {
+                if hold_upper == "T" { 12.0 } else { 0.0 }
+            } else if hold_upper == "T" {
+                28.0
+            } else if piece_upper == "T" {
+                if hold_upper.is_empty() { -28.0 } else { -18.0 }
+            } else if hold_upper == "I" {
+                20.0
+            } else {
+                0.0
+            }
+        }
         StrategyKind::B2bCombo => {
             if best_tspin_lv > 0 {
                 55.0
@@ -1454,13 +1697,13 @@ pub fn hold_margin_adjust(
                 -32.0
             } else if hold_upper == "I" && alt_lines_cleared == 4 {
                 -36.0
-            } else if stack_height >= 16 {
+            } else if stack_height >= 14 {
                 0.0
-            } else if (hold_upper == "T" && stack_height < 14) || (hold_upper == "I" && holes == 0)
+            } else if (hold_upper == "T" && stack_height < 13) || (hold_upper == "I" && holes == 0)
             {
                 18.0
             } else if (piece_upper == "I" && hold_upper != "I" && holes == 0)
-                || (piece_upper == "T" && hold_upper.is_empty() && stack_height < 13)
+                || (piece_upper == "T" && hold_upper.is_empty() && stack_height < 12)
             {
                 -22.0
             } else {

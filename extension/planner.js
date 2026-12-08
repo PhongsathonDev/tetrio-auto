@@ -146,7 +146,10 @@
     const ws = strat.weightScale || {};
     const holeScale =
       strategy === "b2bcombo" ? (prevHoles === 0 ? 5.5 : ws.holes || 1) : ws.holes || 1;
-    const wellScale = strategy === "b2bcombo" && holes > 0 ? (ws.wells || 1) * 0.35 : ws.wells || 1;
+    const wellScale =
+      (strategy === "b2bcombo" || strategy === "quickplay") && holes > 0
+        ? (ws.wells || 1) * 0.35
+        : ws.wells || 1;
     let score =
       WT.landing * (ws.landing || 1) * landingHeight +
       WT.eroded * (ws.eroded || 1) * eroded +
@@ -187,7 +190,8 @@
         piecesPlaced,
         holdUpper,
         prevHoles,
-        prevStackHeight
+        prevStackHeight,
+        pendingGarbage
       });
     }
 
@@ -544,7 +548,7 @@
       }
     } else if (
       enableTSpin &&
-      strategy === "b2bcombo" &&
+      (strategy === "b2bcombo" || strategy === "quickplay") &&
       prevM.holes > 0 &&
       pieceType !== "O" &&
       pieceType !== "I"
@@ -882,7 +886,7 @@
       !!strat.allowTSpin &&
       (!stateCtx || stateCtx.allowTSpin !== false) &&
       (typeU === "T" ||
-        (strategy === "b2bcombo" &&
+        ((strategy === "b2bcombo" || strategy === "quickplay") &&
           typeU !== "O" &&
           typeU !== "I" &&
           boardMetrics(board).holes > 0));
@@ -951,7 +955,7 @@
       !!strat.allowTSpin &&
       (!stateCtx || stateCtx.allowTSpin !== false) &&
       (p2U === "T" ||
-        (strategy === "b2bcombo" &&
+        ((strategy === "b2bcombo" || strategy === "quickplay") &&
           p2U !== "O" &&
           p2U !== "I" &&
           boardMetrics(board).holes > 0));
@@ -1083,8 +1087,9 @@
       }
 
       const baseBeam = isHuman && styleCfg ? styleCfg.beam : 8;
+      const isB2bEngine = strategy === "b2bcombo" || strategy === "quickplay";
       const pcBoost =
-        ((strategy === "allclear" && stackHeight <= 6) || strategy === "b2bcombo") && !highGFall
+        ((strategy === "allclear" && stackHeight <= 6) || isB2bEngine) && !highGFall
           ? 2
           : 0;
       const hasImminentT = strat.allowTSpin && (baseHold === "T" || nextUpper === "T");
@@ -1098,12 +1103,12 @@
       if (
         !highGFall &&
         baseBeam >= 5 &&
-        (!isHoldEval || strategy === "allclear" || strategy === "b2bcombo")
+        (!isHoldEval || strategy === "allclear" || isB2bEngine)
       ) {
         if (strategy === "allclear" && stackHeight <= 6) {
           beam3Cap = Math.min(limit, isHoldEval ? 4 : 7);
           beam2 = isHoldEval ? 2 : 4;
-        } else if (strategy === "b2bcombo") {
+        } else if (isB2bEngine) {
           if (isHoldEval) {
             beam3Cap = Math.min(limit, 4);
             beam2 = 2;
@@ -1271,7 +1276,7 @@
       !!strat.allowTSpin &&
       (!stateCtx || stateCtx.allowTSpin !== false) &&
       (p2U === "T" ||
-        (strategy === "b2bcombo" &&
+        ((strategy === "b2bcombo" || strategy === "quickplay") &&
           p2U !== "O" &&
           p2U !== "I" &&
           boardMetrics(board).holes > 0));

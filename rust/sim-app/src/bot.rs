@@ -195,7 +195,13 @@ impl BotPlayer {
         if !self.cfg.is_human {
             return act;
         }
-        let min_f = if strict_net { 34.0 } else { floor_ms };
+        let min_f = if strict_net {
+            34.0
+        } else if self.cfg.style_name == "master" && act < 18.0 {
+            floor_ms.min(act * 1.15).max(4.0)
+        } else {
+            floor_ms
+        };
         min_f.max(self.jitter_delay(act * mult))
     }
 
@@ -210,7 +216,13 @@ impl BotPlayer {
         let Some(key) = self.move_held_key else {
             return false;
         };
-        if !force_all && eng.now_ms - self.move_held_down_at < 34.0 {
+        let min_hold =
+            if !eng.net_socket && self.cfg.style_name == "master" && self.cfg.speed_ms <= 12.0 {
+                22.0
+            } else {
+                34.0
+            };
+        if !force_all && eng.now_ms - self.move_held_down_at < min_hold {
             return false;
         }
         eng.push_input(false, key, 0.9);
@@ -520,7 +532,12 @@ impl BotPlayer {
                 self.move_held_moved = true;
             }
             if piece.x == self.move_held_wall_x {
-                if is_human && piece.locking == 0 {
+                let fast_das_release = !strict_net
+                    && is_human
+                    && self.cfg.style_name == "master"
+                    && act <= 12.0
+                    && self.move_held_moved;
+                if is_human && piece.locking == 0 && !fast_das_release {
                     if self.move_held_release_at == 0.0 {
                         self.move_held_release_at = now_ms + self.bell_random(12.0, 34.0);
                         return;
@@ -538,7 +555,9 @@ impl BotPlayer {
                 self.move_dir = 0;
                 let plan_x = self.plan.as_ref().map_or(piece.x, |p| p.x);
                 let wait = if piece.x == plan_x {
-                    if strict_net {
+                    if fast_das_release {
+                        self.step_delay(act, strict_net, 0.25, 4.0)
+                    } else if strict_net {
                         self.step_delay(act, strict_net, 0.32, 36.0)
                     } else if is_human {
                         self.step_delay(act, strict_net, 0.28, 24.0)
@@ -696,7 +715,13 @@ impl BotPlayer {
                         0.78
                     };
                 }
-                let base_floor = if strict_net { 34.0 } else { 18.0 };
+                let base_floor = if strict_net {
+                    34.0
+                } else if self.cfg.style_name == "master" && act < 18.0 {
+                    (act * 1.35).clamp(6.0, 18.0)
+                } else {
+                    18.0
+                };
                 let urgent_floor = if urgent {
                     act * (1.35 - 1.13 * skill)
                 } else {
@@ -1081,7 +1106,8 @@ impl BotPlayer {
                 tuck,
                 tspin,
                 tspin_lv: best.tspin_lv,
-                pre_drop_paused: pressure_urgent && skill >= 0.55,
+                pre_drop_paused: (pressure_urgent && skill >= 0.55)
+                    || (!strict_net && self.cfg.style_name == "master" && act <= 12.0),
                 use180,
                 use_das,
                 path: best.path,
@@ -1290,7 +1316,63 @@ impl BotPlayer {
             }
         }
 
+        let (has_tuck, has_tspin, has_path) = {
+            let p_ref = self.plan.as_ref().unwrap();
+            (
+                p_ref.tuck.is_some(),
+                p_ref.tspin.is_some(),
+                p_ref.path.is_some(),
+            )
+        };
+        let can_fast_finish = !strict_net
+            && is_human
+            && self.cfg.style_name == "master"
+            && act <= 12.0
+            && !has_tuck
+            && !has_tspin
+            && !has_path;
+
         if piece.r != plan_r {
+            let dx = plan_x - piece.x;
+            if can_fast_finish && dx.abs() <= 2 {
+                let bb = eng.bitboard();
+                let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
+                let cells_r = piece.piece.cells(plan_r);
+                let dir = if dx > 0 { 1 } else { -1 };
+                let path_ok = bb.fits(&cells_r, piece.x, cur_y)
+                    && (dx.abs() < 1 || bb.fits(&cells_r, piece.x + dir, cur_y))
+                    && (dx.abs() < 2 || bb.fits(&cells_r, plan_x, cur_y));
+                if path_ok {
+                    let d = (plan_r + 4 - piece.r) % 4;
+                    let mut keys: Vec<Key> = if d == 2 {
+                        if eng.allow180 && use180 {
+                            vec![Key::Rotate180]
+                        } else {
+                            vec![Key::RotateCW, Key::RotateCW]
+                        }
+                    } else if d == 3 {
+                        vec![Key::RotateCCW]
+                    } else {
+                        vec![Key::RotateCW]
+                    };
+                    if dx != 0 {
+                        let mkey = if dx > 0 {
+                            Key::MoveRight
+                        } else {
+                            Key::MoveLeft
+                        };
+                        for _ in 0..dx.abs() {
+                            keys.push(mkey);
+                        }
+                    }
+                    keys.push(Key::HardDrop);
+                    self.send(eng, &keys);
+                    self.dropped = true;
+                    self.dropped_at = now_ms;
+                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 6.0);
+                    return;
+                }
+            }
             self.rotate_toward(eng, piece.r, plan_r, use180, act, strict_net, now_ms);
             return;
         }
@@ -1392,6 +1474,22 @@ impl BotPlayer {
                 }
             }
             let dx = plan_x - piece.x;
+            if can_fast_finish && (dx.abs() == 1 || dx.abs() == 2) {
+                let key = if dx > 0 {
+                    Key::MoveRight
+                } else {
+                    Key::MoveLeft
+                };
+                if dx.abs() == 1 {
+                    self.send(eng, &[key, Key::HardDrop]);
+                } else {
+                    self.send(eng, &[key, key, Key::HardDrop]);
+                }
+                self.dropped = true;
+                self.dropped_at = now_ms;
+                self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 6.0);
+                return;
+            }
             let dir = if dx > 0 { 1 } else { -1 };
             let count = (dx.unsigned_abs() as usize).min(max_batch);
             let key = if dir > 0 {

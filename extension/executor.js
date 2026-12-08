@@ -100,23 +100,41 @@
     const exactFrame = curFrame !== null ? curFrame + subframe : null;
     if (type === "keyup") {
       const act = clampActMs(settings.speedMs);
+      const fastMaster =
+        settings.humanStyle === "master" && act <= 12 && (!esm || esm._type !== "socket");
       const isMove = key === "moveLeft" || key === "moveRight";
-      const hi = isMove
-        ? Math.min(48, Math.max(28, act * 0.42))
-        : Math.min(58, Math.max(32, act * 0.48));
-      const lo = Math.min(30, hi * 0.68);
-      lastKeyupMap.set(key, {
-        at: now,
-        exactFrame,
-        cooldownMs: bellRandom(lo, hi),
-        minGapFrames: isMove ? 1.8 : 2.0
-      });
+      if (fastMaster) {
+        const hi = isMove ? 18 : 22;
+        const lo = 10;
+        lastKeyupMap.set(key, {
+          at: now,
+          exactFrame,
+          cooldownMs: bellRandom(lo, hi),
+          minGapFrames: isMove ? 0.9 : 1.0
+        });
+      } else {
+        const hi = isMove
+          ? Math.min(48, Math.max(28, act * 0.42))
+          : Math.min(58, Math.max(32, act * 0.48));
+        const lo = Math.min(30, hi * 0.68);
+        lastKeyupMap.set(key, {
+          at: now,
+          exactFrame,
+          cooldownMs: bellRandom(lo, hi),
+          minGapFrames: isMove ? 1.8 : 2.0
+        });
+      }
     }
     return { exactFrame, subframe };
   }
 
-  function computeHumanDwell(key) {
+  function computeHumanDwell(key, game) {
     const act = clampActMs(settings.speedMs);
+    const fastMaster =
+      settings.humanStyle === "master" && act <= 12 && (!game || !game.esm || game.esm._type !== "socket");
+    if (fastMaster) {
+      return { ms: bellRandom(16, 26), minFrames: 1.2 };
+    }
     if (key === "moveLeft" || key === "moveRight") {
       const hi = Math.min(84, Math.max(54, act * 0.72));
       const lo = Math.min(46, hi * 0.68);
@@ -180,7 +198,7 @@
       const now = performance.now();
       if (!canPressHumanKey(game, key, now)) return false;
       const downInfo = pushHumanKey(game, "keydown", key, now);
-      const dwell = computeHumanDwell(key);
+      const dwell = computeHumanDwell(key, game);
       pendingKeyups.set(key, {
         game,
         releaseAt: now + dwell.ms,
@@ -188,6 +206,42 @@
         downExactFrame: downInfo.exactFrame,
         minFrames: dwell.minFrames
       });
+      bot.lastKeyAt = now;
+      return true;
+    }
+    if (human && keys.length > 1) {
+      const now = performance.now();
+      for (let i = 0; i < keys.length; i++) {
+        if (!canPressHumanKey(game, keys[i], now)) return false;
+      }
+      const esm = game && game.esm;
+      const curFrame = esm && typeof esm._frame === "number" ? esm._frame : null;
+      let tenth = peekSubframeTenth(game, now);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const hasRepeatLater = keys.indexOf(key, i + 1) !== -1;
+        tenth = Math.min(9, tenth + (i === 0 ? 0 : 2));
+        if (curFrame !== null) {
+          lastPushGame = game;
+          lastPushFrame = curFrame;
+          lastPushTenth = tenth;
+        }
+        esm.Push("keydown", { key, subframe: tenth / 10 });
+        if (hasRepeatLater) {
+          tenth = Math.min(9, tenth + 1);
+          lastPushTenth = tenth;
+          esm.Push("keyup", { key, subframe: tenth / 10 });
+        } else {
+          const dwell = computeHumanDwell(key, game);
+          pendingKeyups.set(key, {
+            game,
+            releaseAt: now + dwell.ms,
+            downAt: now,
+            downExactFrame: curFrame !== null ? curFrame + tenth / 10 : null,
+            minFrames: dwell.minFrames
+          });
+        }
+      }
       bot.lastKeyAt = now;
       return true;
     }
@@ -382,10 +436,16 @@
     if (!bot.moveHeldKey) return false;
     const now = performance.now();
     if (!forceAll && bot.moveHeldGame && bot.moveHeldGame.esm) {
+      const fastMaster =
+        bot.moveHeldGame.esm._type !== "socket" &&
+        settings.humanStyle === "master" &&
+        clampActMs(settings.speedMs) <= 12;
+      const minFrames = fastMaster ? 1.3 : 2.0;
+      const minMs = fastMaster ? 22 : 34;
       if (bot.moveHeldDownExactFrame != null && typeof bot.moveHeldGame.esm._frame === "number") {
         const curExact = bot.moveHeldGame.esm._frame + peekSubframeTenth(bot.moveHeldGame, now) / 10;
-        if (curExact - bot.moveHeldDownExactFrame < 2.0) return false;
-      } else if (now - bot.moveHeldDownAt < 34) {
+        if (curExact - bot.moveHeldDownExactFrame < minFrames) return false;
+      } else if (now - bot.moveHeldDownAt < minMs) {
         return false;
       }
     }
@@ -809,7 +869,12 @@
 
     const stepDelay = (mult = 1, floorMs = 10) => {
       if (!isHuman) return act;
-      return Math.max(strictNet ? 36 : floorMs, jitterDelay(act * mult, 0.24));
+      const minF = strictNet
+        ? 36
+        : settings.humanStyle === "master" && act < 18
+        ? Math.max(4, Math.min(floorMs, act * 1.15))
+        : floorMs;
+      return Math.max(minF, jitterDelay(act * mult, 0.24));
     };
 
     const wakeupLk = isHuman ? Math.round(21 - 7 * skill) : 14;
@@ -875,7 +940,9 @@
         bot.moveHeldMoved = true;
       }
       if (piece.x === bot.moveHeldWallX) {
-        if (isHuman && (piece.locking || 0) === 0) {
+        const fastDasRelease =
+          !strictNet && isHuman && settings.humanStyle === "master" && act <= 12 && bot.moveHeldMoved;
+        if (isHuman && (piece.locking || 0) === 0 && !fastDasRelease) {
           if (bot.moveHeldReleaseAt === 0) {
             bot.moveHeldReleaseAt = now + bellRandom(12, 34);
             return;
@@ -889,7 +956,9 @@
         bot.moveDir = 0;
         const planX = bot.plan ? bot.plan.x : piece.x;
         if (piece.x === planX) {
-          const wait = strictNet
+          const wait = fastDasRelease
+            ? stepDelay(0.25, 4)
+            : strictNet
             ? stepDelay(0.32, 36)
             : isHuman
             ? stepDelay(0.28, 24)
@@ -971,7 +1040,11 @@
         } else if (pressureUrgent) {
           think *= pendingGarbage >= 6 || stackHeight >= 14 ? 0.62 : 0.78;
         }
-        const baseFloor = strictNet ? 34 : 18;
+        const baseFloor = strictNet
+          ? 34
+          : settings.humanStyle === "master" && act < 18
+          ? Math.max(6, Math.min(18, act * 1.35))
+          : 18;
         const urgentFloor = urgent ? act * (1.35 - 1.13 * skill) : 0;
         preThinkMs = Math.max(baseFloor, urgentFloor, think);
       }
@@ -1295,7 +1368,9 @@
               dropAt: 0
             }
           : null,
-        preDropPaused: pressureUrgent && skill >= 0.55,
+        preDropPaused:
+          (pressureUrgent && skill >= 0.55) ||
+          (!strictNet && settings.humanStyle === "master" && act <= 12),
         use180: use180Plan,
         useDas,
         path: best.path || null,
@@ -1642,7 +1717,51 @@
       }
     }
 
+    const canFastFinish =
+      !strictNet &&
+      isHuman &&
+      settings.humanStyle === "master" &&
+      act <= 12 &&
+      !bot.plan.tuck &&
+      !bot.plan.tspin &&
+      !bot.plan.path;
+
     if (piece.r !== bot.plan.r) {
+      const dx = bot.plan.x - piece.x;
+      if (canFastFinish && Math.abs(dx) <= 2) {
+        const curY = Math.max(0, Math.min(S.board.length - 1, Math.ceil(piece.y || 0)));
+        const cellsR = getPieceCells(game, piece.type, bot.plan.r);
+        const dir = dx > 0 ? 1 : -1;
+        const pathOk =
+          cellsR &&
+          fits(S.board, cellsR, piece.x, curY) &&
+          (Math.abs(dx) < 1 || fits(S.board, cellsR, piece.x + dir, curY)) &&
+          (Math.abs(dx) < 2 || fits(S.board, cellsR, bot.plan.x, curY));
+        if (pathOk) {
+          const d = (bot.plan.r - piece.r + 4) % 4;
+          const keys =
+            d === 2
+              ? bot.plan.use180
+                ? ["rotate180"]
+                : ["rotateCW", "rotateCW"]
+              : d === 3
+              ? ["rotateCCW"]
+              : ["rotateCW"];
+          if (dx !== 0) {
+            const mkey = dx > 0 ? "moveRight" : "moveLeft";
+            for (let i = 0; i < Math.abs(dx); i++) keys.push(mkey);
+          }
+          keys.push("hardDrop");
+          if (send(game, keys, isHuman)) {
+            bot.dropped = true;
+            bot.droppedAt = now;
+            bot.pieces++;
+            bot.status = "playing";
+            bot.nextAt = now + stepDelay(0.95, 6);
+            return;
+          }
+        }
+      }
       rotateToward(bot.plan.r, piece.x !== bot.plan.x);
       return;
     }
@@ -1701,6 +1820,19 @@
             return;
           }
           if (isHuman) return;
+        }
+      }
+      const fastDx = bot.plan.x - piece.x;
+      if (canFastFinish && (Math.abs(fastDx) === 1 || Math.abs(fastDx) === 2)) {
+        const mkey = fastDx > 0 ? "moveRight" : "moveLeft";
+        const keys = Math.abs(fastDx) === 1 ? [mkey, "hardDrop"] : [mkey, mkey, "hardDrop"];
+        if (send(game, keys, isHuman)) {
+          bot.dropped = true;
+          bot.droppedAt = now;
+          bot.pieces++;
+          bot.status = "playing";
+          bot.nextAt = now + stepDelay(0.95, 6);
+          return;
         }
       }
       const move = buildMoveKeys(bot.plan.x);
