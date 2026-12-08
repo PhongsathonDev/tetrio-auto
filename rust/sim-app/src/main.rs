@@ -24,6 +24,7 @@ struct CliOpts {
     gravity: f64,
     net: String,
     scenario: String,
+    time_sec: Option<f64>,
     seeds: usize,
     seed: u32,
     max_pieces: i32,
@@ -50,12 +51,13 @@ impl Default for CliOpts {
         Self {
             strategy: "hybrid".into(),
             mode: "human".into(),
-            style: "balanced".into(),
-            speed_ms: 135.0,
+            style: "master".into(),
+            speed_ms: 30.0,
             sdf: 6.0,
             gravity: 0.02,
             net: "keyboard".into(),
-            scenario: "40l".into(),
+            scenario: "timed".into(),
+            time_sec: None,
             seeds: 5,
             seed: 1000,
             max_pieces: 160,
@@ -98,6 +100,7 @@ fn parse_args() -> CliOpts {
             "--gravity" => o.gravity = next(&mut i).parse().unwrap_or(o.gravity),
             "--net" => o.net = next(&mut i),
             "--scenario" => o.scenario = next(&mut i),
+            "--time" => o.time_sec = next(&mut i).parse().ok(),
             "--seeds" => o.seeds = next(&mut i).parse().unwrap_or(o.seeds),
             "--seed" => o.seed = next(&mut i).parse().unwrap_or(o.seed),
             "--max-pieces" => {
@@ -250,7 +253,14 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
     let scen: &'static str = match opts.scenario.as_str() {
         "cheese" => "cheese",
         "zen" => "zen",
+        "timed" | "blitz" => "timed",
         _ => "40l",
+    };
+    let is_timed = scen == "timed";
+    let max_pieces = if is_timed && !opts.max_pieces_set {
+        10_000
+    } else {
+        opts.max_pieces
     };
     let eng_opts = EngineOpts {
         seed,
@@ -264,7 +274,7 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
         cheese_lines: opts.cheese_lines,
         messiness: opts.messiness,
         garbage_cap: opts.garbage_cap,
-        max_pieces: opts.max_pieces,
+        max_pieces,
         ..Default::default()
     };
     let mut eng = TetrioSimEngine::new(&eng_opts);
@@ -279,7 +289,10 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
     let mut bot = BotPlayer::new(cfg, seed);
 
     let frame_ms = 1000.0 / 60.0;
-    let max_ms = 420_000.0;
+    let max_ms = opts
+        .time_sec
+        .unwrap_or(if is_timed { 120.0 } else { 420.0 })
+        * 1000.0;
     let mut virtual_now = 0.0;
 
     while eng.playing && virtual_now < max_ms {

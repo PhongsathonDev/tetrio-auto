@@ -20,12 +20,13 @@ function parseArgs(argv) {
   const opts = {
     strategy: "hybrid",
     mode: "human",
-    style: "balanced",
-    speedMs: 135,
+    style: "master",
+    speedMs: 30,
     sdf: 6,
     gravity: 0.02,
     net: "keyboard",
-    scenario: "40l",
+    scenario: "timed",
+    timeSec: null,
     seeds: 5,
     seed: 1000,
     maxPieces: 160,
@@ -59,6 +60,7 @@ function parseArgs(argv) {
     else if (a === "--gravity") opts.gravity = Number(next());
     else if (a === "--net") opts.net = next();
     else if (a === "--scenario") opts.scenario = next();
+    else if (a === "--time") opts.timeSec = Number(next());
     else if (a === "--seeds") opts.seeds = Number(next());
     else if (a === "--seed") opts.seed = Number(next());
     else if (a === "--max-pieces") { opts.maxPieces = Number(next()); opts.maxPiecesSet = true; }
@@ -217,6 +219,9 @@ function runSuite(opts) {
     const t0 = Date.now();
     for (let i = 0; i < opts.seeds; i++) {
       const seed = opts.seed + i * 2719;
+      const isTimed = opts.scenario === "timed" || opts.scenario === "blitz";
+      const maxPieces = isTimed && !opts.maxPiecesSet ? 10000 : opts.maxPieces;
+      const maxSimSec = opts.timeSec || (isTimed ? 120 : 420);
       const eng = new TetrioSimEngine({
         seed,
         sdf: opts.sdf,
@@ -229,10 +234,10 @@ function runSuite(opts) {
         cheeseLines: opts.cheeseLines,
         messiness: opts.messiness,
         garbageCap: opts.garbageCap,
-        maxPieces: opts.maxPieces,
+        maxPieces,
         recordTelemetry: opts.telemetry
       });
-      const r = makeBotSandbox(eng, { ...opts, strategy });
+      const r = makeBotSandbox(eng, { ...opts, strategy, maxSimSec });
       runs.push({ seed, ...r });
       if (opts.verbose && !opts.json) {
         console.log(
