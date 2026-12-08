@@ -101,6 +101,7 @@ struct BotPlan {
     overshoot_x: Option<i32>,
     tuck: Option<TuckState>,
     tspin: Option<TSpinState>,
+    tspin_lv: i32,
     pre_drop_paused: bool,
     use180: bool,
     use_das: bool,
@@ -432,7 +433,10 @@ impl BotPlayer {
                 self.prev_lines = total_lines;
                 if cleared > 0 {
                     self.combo += 1;
-                    let had_ts = self.plan.as_ref().is_some_and(|p| p.tspin.is_some());
+                    let had_ts = self
+                        .plan
+                        .as_ref()
+                        .is_some_and(|p| p.tspin_lv > 0 || p.tspin.is_some());
                     if cleared == 4 || had_ts {
                         self.b2b += 1;
                     } else {
@@ -1022,6 +1026,7 @@ impl BotPlayer {
                 overshoot_x,
                 tuck,
                 tspin,
+                tspin_lv: best.tspin_lv,
                 pre_drop_paused: pressure_urgent && skill >= 0.55,
                 use180,
                 use_das,
