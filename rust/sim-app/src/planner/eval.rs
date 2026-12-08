@@ -203,7 +203,12 @@ pub(super) fn eval_board_inner(
         }
     }
 
-    let (sh, sw, sl) = ctx.strat.scales();
+    let (sh, sw_base, sl) = ctx.strat.scales();
+    let sw = if ctx.strat == StrategyKind::B2bCombo && holes > 0 {
+        sw_base * 0.35
+    } else {
+        sw_base
+    };
     let mut score = WT[0] * sl * (h as i32 - max_row) as f64
         + WT[1] * f64::from(eroded)
         + WT[2] * f64::from(row_trans)

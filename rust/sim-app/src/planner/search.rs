@@ -503,6 +503,80 @@ fn find_placements_inner(
                 }
             }
         }
+    } else if cfg.allow_tspin
+        && cfg.strat == StrategyKind::B2bCombo
+        && prev_m.1 > 0
+        && piece != Piece::O
+        && piece != Piece::I
+    {
+        for (target_r, target) in rot_cache.iter().enumerate() {
+            for dir in [1i32, -1i32] {
+                let prev_r = (target_r as i32 - dir).rem_euclid(4) as usize;
+                let prev = &rot_cache[prev_r];
+                let kicks = if dir == 1 {
+                    JLSTZ_CW_KICKS[prev_r]
+                } else {
+                    JLSTZ_CW_KICKS[target_r].map(|(kx, ky)| (-kx, -ky))
+                };
+                let rot_key = if dir == 1 { "rotateCW" } else { "rotateCCW" };
+
+                let mut try_all_mini =
+                    |sx: i32, slide_y: i32, ex: i32, ey: i32, slide_x: Option<i32>| {
+                        if ey <= -prev.min_oy {
+                            return;
+                        }
+                        for &(kx, ky) in &kicks {
+                            let (tx, ty) = (ex + kx, ey + ky);
+                            if !board.fits(&target.cells, tx, ty) {
+                                continue;
+                            }
+                            if !board.fits(&target.cells, tx, ty + 1)
+                                && !board.fits(&target.cells, tx - 1, ty)
+                                && !board.fits(&target.cells, tx + 1, ty)
+                                && !board.fits(&target.cells, tx, ty - 1)
+                            {
+                                rec(
+                                    target_r,
+                                    tx,
+                                    ty,
+                                    &target.cells,
+                                    None,
+                                    Some(TSpinSpec {
+                                        entry_x: sx,
+                                        entry_y: slide_y,
+                                        slide_x,
+                                        spin_y: ey,
+                                        from_r: prev_r,
+                                        rot_key,
+                                        tspin: 1,
+                                    }),
+                                );
+                            }
+                            break;
+                        }
+                    };
+
+                for &(sx, dy) in &prev.drop_ys {
+                    try_all_mini(sx, dy, sx, dy, None);
+                    if dy <= -prev.min_oy {
+                        continue;
+                    }
+                    for sd in [-1, 1] {
+                        let cx = sx + sd;
+                        if !board.fits(&prev.cells, cx, dy) {
+                            continue;
+                        }
+                        let mut cy = dy;
+                        while board.fits(&prev.cells, cx, cy + 1) && cy - dy < 4 {
+                            cy += 1;
+                        }
+                        if cy - dy < 4 {
+                            try_all_mini(sx, dy, cx, cy, Some(cx));
+                        }
+                    }
+                }
+            }
+        }
     }
     list
 }

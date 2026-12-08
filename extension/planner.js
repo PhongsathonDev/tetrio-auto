@@ -142,13 +142,14 @@
 
     const landingHeight = h - maxRow;
     const ws = strat.weightScale || {};
+    const wellScale = strategy === "b2bcombo" && holes > 0 ? (ws.wells || 1) * 0.35 : ws.wells || 1;
     let score =
       WT.landing * (ws.landing || 1) * landingHeight +
       WT.eroded * (ws.eroded || 1) * eroded +
       WT.rowTrans * (ws.rowTrans || 1) * rowTrans +
       WT.colTrans * (ws.colTrans || 1) * colTrans +
       WT.holes * (ws.holes || 1) * holes +
-      WT.wells * (ws.wells || 1) * wells;
+      WT.wells * wellScale * wells;
 
     const linesCleared = full.length;
     if (typeof strat.scoreAdjust === "function") {
@@ -533,6 +534,60 @@
                 if (cy - dropY >= 5) continue;
                 testSpinEntry(targetR, target, prevR, prev, rotKey, kicks, sx, dropY, cx, cy, cx);
               }
+            }
+          }
+        }
+      }
+    } else if (
+      enableTSpin &&
+      strategy === "b2bcombo" &&
+      prevM.holes > 0 &&
+      pieceType !== "O" &&
+      pieceType !== "I"
+    ) {
+      for (let targetR = 0; targetR < 4; targetR++) {
+        const target = rotCache[targetR];
+        for (const dir of [1, -1]) {
+          const prevR = (targetR - dir + 4) % 4;
+          const prev = rotCache[prevR];
+          const kicks = getSrsKicks(prevR, targetR);
+          const rotKey = dir === 1 ? "rotateCW" : "rotateCCW";
+          const testAllMini = (sx, slideY, ex, ey, slideX) => {
+            if (ey <= -prev.minOy) return;
+            for (let k = 0; k < kicks.length; k++) {
+              const [kx, ky] = kicks[k];
+              const tx = ex + kx;
+              const ty = ey + ky;
+              if (!fits(board, target.cells, tx, ty)) continue;
+              if (
+                !fits(board, target.cells, tx, ty + 1) &&
+                !fits(board, target.cells, tx - 1, ty) &&
+                !fits(board, target.cells, tx + 1, ty) &&
+                !fits(board, target.cells, tx, ty - 1)
+              ) {
+                record(targetR, tx, ty, target.cells, 1, null, {
+                  entryX: sx,
+                  entryY: slideY,
+                  slideX,
+                  spinY: ey,
+                  fromR: prevR,
+                  rotKey,
+                  tspin: 1
+                });
+              }
+              break;
+            }
+          };
+          for (const [sx, dropY] of prev.dropYs.entries()) {
+            testAllMini(sx, dropY, sx, dropY, null);
+            if (dropY <= -prev.minOy) continue;
+            for (const sDir of [-1, 1]) {
+              const cx = sx + sDir;
+              if (!fits(board, prev.cells, cx, dropY)) continue;
+              let cy = dropY;
+              while (fits(board, prev.cells, cx, cy + 1) && cy - dropY < 4) cy++;
+              if (cy - dropY >= 4) continue;
+              testAllMini(sx, dropY, cx, cy, cx);
             }
           }
         }
