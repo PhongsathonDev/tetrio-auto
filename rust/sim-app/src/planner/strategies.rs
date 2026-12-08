@@ -66,7 +66,8 @@ impl StrategyKind {
     pub(super) fn is_well_col(self, c: usize, w: usize) -> bool {
         match self {
             Self::Tetris | Self::Hybrid | Self::Surge => c == w - 1,
-            Self::Zenith | Self::B2bCombo => c == w.saturating_sub(4),
+            Self::Zenith => c == w.saturating_sub(4),
+            Self::B2bCombo => c == w - 1,
             _ => false,
         }
     }
@@ -82,7 +83,7 @@ impl StrategyKind {
             Self::Stall => (1.18, 1.05, 1.0),
             Self::AllClear => (1.55, 1.15, 0.18),
             Self::Zenith => (0.94, 0.85, 1.0),
-            Self::B2bCombo => (0.92, 0.82, 1.0),
+            Self::B2bCombo => (0.90, 0.80, 1.08),
         }
     }
 }
@@ -744,7 +745,7 @@ pub(super) fn strategy_score_adjust(args: &StrategyScoreArgs<'_>) -> f64 {
 
 fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     let w = args.board.w;
-    let wc = w.saturating_sub(4);
+    let wc = w - 1;
     let ch = if args.prev_holes >= 0 {
         args.prev_holes
     } else {
@@ -755,13 +756,13 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, slots, _well_edge) = if args.max_h >= 17 {
+    let (tsd_adj, slots, _well_edge) = if args.max_h >= 13 {
         (0.0, 0, false)
     } else {
-        score_tsd_targets(args.board, args.holes, 1)
+        score_tsd_targets(args.board, args.holes, 0)
     };
     let in_emergency =
-        !(slots > 0 && args.holes <= 3 && ch_h < 18) && (ch_h >= 18 || ch >= 7 || args.holes >= 8);
+        !(slots > 0 && args.holes <= 2 && ch_h < 16) && (ch_h >= 16 || ch >= 6 || args.holes >= 7);
 
     if in_emergency {
         let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
@@ -770,7 +771,7 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.lc > 0 && args.combo > 0 {
             adj += f64::from(args.combo.min(8)) * 12.0;
         }
-        if args.b2b >= 2 && ch_h < 17 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
+        if args.b2b >= 2 && ch_h < 15 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
             adj -= 48.0;
         }
         if args.prev_holes >= 0 {
@@ -783,8 +784,8 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.covered_blocks > 0 {
             adj -= f64::from(args.covered_blocks) * 1.5;
         }
-        if ch_h < 13 && slots > 0 && args.holes <= ch + 1 {
-            adj += tsd_adj * 0.55;
+        if ch_h < 12 && slots > 0 && args.holes <= ch + 1 {
+            adj += tsd_adj * 0.45;
         }
         return adj;
     }
@@ -792,25 +793,28 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     let b2b_boost = f64::from(args.b2b.min(16)) * 6.0;
     let is_b2b_clear = args.lc == 4 || (args.tspin > 0 && args.lc > 0);
     let mut adj = if args.tspin == 2 && args.lc >= 2 {
-        (if args.lc == 3 { 165.0 } else { 148.0 }) + b2b_boost
+        (if args.lc == 3 { 195.0 } else { 175.0 }) + b2b_boost
     } else if args.tspin == 2 && args.lc == 1 {
-        108.0 + b2b_boost
+        132.0 + b2b_boost
     } else if args.tspin == 1 && args.lc >= 1 {
-        (if args.lc >= 2 { 96.0 } else { 88.0 })
+        (if args.lc >= 2 { 120.0 } else { 112.0 })
             + if args.b2b > 0 { 36.0 } else { 20.0 }
-            + if args.combo > 0 { 28.0 } else { 0.0 }
+            + if args.combo > 0 { 24.0 } else { 0.0 }
     } else if args.lc == 4 {
-        128.0 + b2b_boost
+        155.0 + b2b_boost
     } else if args.lc > 0 {
         if args.b2b > 0 {
             -650.0
-        } else if args.holes == 0 && ch_h < 12 {
+        } else if args.holes == 0 && ch_h < 11 {
             -(160.0 + f64::from(args.lc) * 14.0)
         } else if args.holes < ch {
-            f64::from(ch - args.holes) * 14.0
+            f64::from(ch - args.holes) * 16.0
         } else {
             -20.0
         }
+    } else if args.max_h >= 10 {
+        // Discourage stacking higher without firing a B2B clear when stack is already mid-high.
+        -f64::from(args.max_h - 9) * 14.0
     } else {
         0.0
     };
@@ -818,35 +822,37 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         adj -= 70.0;
     }
     if is_b2b_clear && args.combo > 0 {
-        adj += 26.0 + f64::from(args.combo.min(8)) * 18.0;
+        adj += 22.0 + f64::from(args.combo.min(8)) * 14.0;
     }
 
-    if args.holes <= 1 && ch_h < 12 {
+    if args.holes <= 1 && ch_h < 11 {
         if args.col_heights[wc] == 0 {
-            adj += 18.0;
+            adj += 22.0;
         }
         let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
         if placed_in_well && slots == 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= if args.holes == 0 { 26.0 } else { 14.0 };
+            adj -= if args.holes == 0 { 32.0 } else { 18.0 };
         }
     }
 
     if args.holes == 0 {
-        adj += 10.0;
+        adj += 12.0;
     }
 
-    let tsd_scale = if args.hold_upper == "T" || args.piece_upper == "T" {
-        if args.holes <= 1 { 1.28 } else { 0.76 }
+    let tsd_scale = if args.max_h >= 11 {
+        0.25
+    } else if args.hold_upper == "T" || args.piece_upper == "T" {
+        if args.holes <= 1 { 0.85 } else { 0.50 }
     } else if args.holes == 0 {
-        1.0
+        0.65
     } else if args.holes <= 2 {
-        0.58
+        0.40
     } else {
-        0.34
+        0.20
     };
     adj += tsd_adj * tsd_scale;
-    if slots > 0 && args.holes <= 1 && args.hold_upper == "T" {
-        adj += 28.0;
+    if slots > 0 && args.holes <= 1 && args.hold_upper == "T" && args.max_h < 11 {
+        adj += 16.0;
     }
     adj
 }
