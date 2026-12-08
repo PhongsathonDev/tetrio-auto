@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use serde::Serialize;
+
 use crate::rules::{JLSTZ_CW_KICKS, Piece, get_kick_table};
 
 use super::eval::{BitBoard, EvalCtx, eval_board_inner};
@@ -1125,7 +1127,24 @@ fn pc_dfs(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn choose_placement(
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateSummary {
+    pub piece: String,
+    pub x: i32,
+    pub r: usize,
+    pub y: i32,
+    pub score: f64,
+    pub score1: f64,
+    pub cleared: i32,
+    pub tspin_lv: i32,
+    pub holes: i32,
+    pub is_tuck: bool,
+    pub used_hold: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn choose_placement_traced(
     board: &BitBoard,
     piece: Piece,
     preferred_r: usize,
@@ -1149,6 +1168,7 @@ pub fn choose_placement(
     gravity: f64,
     gravity_ctx: Option<GravitySearchCtx>,
     rng: &mut crate::rules::Rng,
+    top_out: Option<&mut Vec<CandidateSummary>>,
 ) -> Option<PlacementCandidate> {
     let base_hold = hold_type.map_or("", Piece::upper);
     let cfg = SearchCfg {
@@ -1327,6 +1347,24 @@ pub fn choose_placement(
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+    }
+
+    if let Some(out) = top_out {
+        for c in all.iter().take(4) {
+            out.push(CandidateSummary {
+                piece: piece.upper().to_string(),
+                x: c.x,
+                r: c.r,
+                y: c.y,
+                score: (c.score * 100.0).round() / 100.0,
+                score1: (c.score1 * 100.0).round() / 100.0,
+                cleared: c.lines_cleared,
+                tspin_lv: c.tspin_lv,
+                holes: c.holes,
+                is_tuck: c.tuck.is_some(),
+                used_hold: is_hold_eval,
+            });
+        }
     }
 
     if all[0].tuck.is_some()

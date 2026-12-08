@@ -856,6 +856,9 @@
           bot.dropped = true;
           bot.droppedAt = now;
           bot.status = "dropped (stuck)";
+          if (typeof window !== "undefined" && window.__TA_TELEMETRY && bot._lastPlanTrace) {
+            bot._lastPlanTrace.stuckDrop = true;
+          }
           bot.nextAt = now + stepDelay();
           return;
         }
@@ -1057,6 +1060,7 @@
         return;
       }
 
+      let topCands = [];
       let best = null;
       let pcLocked = false;
       if (pcHint && !pcHint.useHold && pcHint.cand) {
@@ -1078,6 +1082,9 @@
           visibleH,
           stateCtx
         );
+        if (typeof window !== "undefined" && window.__TA_TELEMETRY && Array.isArray(window.__TA_TELEMETRY_LAST)) {
+          topCands = window.__TA_TELEMETRY_LAST.slice();
+        }
       }
       if (!best) {
         bot.status = "no placement";
@@ -1156,6 +1163,9 @@
             }
           );
           if (altBest) {
+            if (typeof window !== "undefined" && window.__TA_TELEMETRY && Array.isArray(window.__TA_TELEMETRY_LAST)) {
+              topCands.push(...window.__TA_TELEMETRY_LAST.slice(0, 2));
+            }
             let margin = isHuman
               ? Math.max(
                   strictNet ? 45 : 0,
@@ -1261,6 +1271,7 @@
       }
 
       bot.isReplan = false;
+      const use180Plan = !isHuman || Math.random() < styleCfg.use180Chance;
       bot.plan = {
         r: best.r,
         x: best.x,
@@ -1285,11 +1296,37 @@
             }
           : null,
         preDropPaused: pressureUrgent && skill >= 0.55,
-        use180: !isHuman || Math.random() < styleCfg.use180Chance,
+        use180: use180Plan,
         useDas,
         path: best.path || null,
         pathIdx: 0
       };
+      if (typeof window !== "undefined" && window.__TA_TELEMETRY) {
+        const pathMap = {
+          moveLeft: "L",
+          moveRight: "R",
+          rotateCW: "CW",
+          rotateCCW: "CCW",
+          rotate180: "180"
+        };
+        bot._lastPlanTrace = {
+          piece: String(piece.type).toUpperCase(),
+          x: best.x,
+          r: best.r,
+          y: best.y != null ? best.y : 0,
+          score: Math.round((best.score || 0) * 100) / 100,
+          tspinLv: best.tspinLv || 0,
+          isTuck: !!best.tuck,
+          useHold: bot.holdUsed === serial,
+          use180: use180Plan,
+          useDas,
+          pcLocked,
+          replanCount: bot.replanCount || 0,
+          path: Array.isArray(best.path) ? best.path.map((s) => pathMap[s] || s) : [],
+          topCandidates: topCands,
+          stuckDrop: false
+        };
+      }
       bot.status = "playing";
 
       if (isHuman && preThinkMs > 0) {

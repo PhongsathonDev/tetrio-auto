@@ -6,7 +6,7 @@ mod planner;
 mod rules;
 
 use bot::{BotCfg, BotPlayer};
-use engine::{EngineOpts, TetrioSimEngine};
+use engine::{AnomalyDigest, EngineOpts, MoveTrace, TetrioSimEngine};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::env;
@@ -41,6 +41,8 @@ struct CliOpts {
     duel_delay_ms: f64,
     threads: Option<usize>,
     save: Option<String>,
+    telemetry: bool,
+    trace: Option<String>,
     test_rules: bool,
     json: bool,
     verbose: bool,
@@ -74,6 +76,8 @@ impl Default for CliOpts {
             duel_delay_ms: 450.0,
             threads: None,
             save: None,
+            telemetry: false,
+            trace: None,
             test_rules: false,
             json: false,
             verbose: false,
@@ -119,6 +123,15 @@ fn parse_args() -> CliOpts {
             "--duel-delay" => o.duel_delay_ms = next(&mut i).parse().unwrap_or(o.duel_delay_ms),
             "--threads" => o.threads = next(&mut i).parse().ok(),
             "--save" => o.save = Some(next(&mut i)),
+            "--telemetry" => o.telemetry = true,
+            "--trace" => {
+                let p = next(&mut i);
+                o.telemetry = true;
+                o.trace = Some(p.clone());
+                if o.save.is_none() {
+                    o.save = Some(p);
+                }
+            }
             "--test-rules" => o.test_rules = true,
             "--json" => o.json = true,
             "--verbose" => o.verbose = true,
@@ -170,6 +183,10 @@ struct RunResult {
     avg_holes: f64,
     end_holes: i32,
     stuck_drops: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anomalies: Option<AnomalyDigest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    telemetry: Option<Vec<MoveTrace>>,
 }
 
 fn round2(v: f64) -> f64 {
@@ -246,6 +263,16 @@ fn summarize_run(
         avg_holes: round2(eng.piece_hole_sum as f64 / pieces),
         end_holes,
         stuck_drops: bot.stuck_drops,
+        anomalies: if eng.record_telemetry {
+            Some(AnomalyDigest::from_moves(&eng.telemetry))
+        } else {
+            None
+        },
+        telemetry: if eng.record_telemetry {
+            Some(eng.telemetry.clone())
+        } else {
+            None
+        },
     }
 }
 
@@ -275,6 +302,7 @@ fn run_single_game(seed: u32, strategy: &str, opts: &CliOpts) -> RunResult {
         messiness: opts.messiness,
         garbage_cap: opts.garbage_cap,
         max_pieces,
+        record_telemetry: opts.telemetry,
         ..Default::default()
     };
     let mut eng = TetrioSimEngine::new(&eng_opts);
@@ -481,6 +509,7 @@ fn run_duel_game(seed: u32, cfg_a: &BotCfg, cfg_b: &BotCfg, opts: &CliOpts) -> D
         garbage_cap: opts.garbage_cap,
         scenario: "duel",
         max_pieces,
+        record_telemetry: opts.telemetry,
         ..Default::default()
     };
     let mut eng_a = TetrioSimEngine::new(&EngineOpts {

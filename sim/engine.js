@@ -107,6 +107,10 @@ class TetrioSimEngine {
     };
 
     this.telemetry = [];
+    this._spawnSnapshot = null;
+    this._pendingPlanTrace = null;
+    this._lastGarbageFlushed = 0;
+    this._lastLinesCancelled = 0;
     this._pieceKeys = [];
     this._pieceHeightSum = 0;
     this._pieceHoleSum = 0;
@@ -179,6 +183,55 @@ class TetrioSimEngine {
         this.playing = false;
         this.gameoverreason = "topout";
         this.falling = null;
+        if (this.recordTelemetry) {
+          const bm = this.measureBoard();
+          const boardNow = this.boardAscii();
+          this.telemetry.push({
+            pieceIndex: this.stats.piecesplaced + 1,
+            spawnAtMs: Math.round(this.nowMs * 100) / 100,
+            lockAtMs: Math.round(this.nowMs * 100) / 100,
+            spawnPiece: String(type).toUpperCase(),
+            holdBefore: this.hold ? String(this.hold).toUpperCase() : null,
+            next: this.bag.slice(0, 5).map((q) => String(q).toUpperCase()),
+            heightBefore: bm.maxHeight,
+            holesBefore: bm.holes,
+            pendingGarbageBefore: this.getPendingGarbageCount(),
+            b2bBefore: this.b2b,
+            comboBefore: this.combo,
+            surgeBefore: this.surgeCharge,
+            boardBefore: boardNow,
+            plan: null,
+            actualPiece: String(type).toUpperCase(),
+            actualX: x,
+            actualR: 0,
+            actualY: iy,
+            usedHold: false,
+            keys: [],
+            keyCount: 0,
+            execFaults: 0,
+            finesseFaults: 0,
+            stuckDrop: false,
+            mismatch: false,
+            cleared: 0,
+            tspinLv: 0,
+            allSpinMini: false,
+            perfectClear: false,
+            attack: 0,
+            surgeReleased: 0,
+            linesCancelled: 0,
+            garbageFlushed: 0,
+            b2bAfter: this.b2b,
+            comboAfter: this.combo,
+            surgeAfter: this.surgeCharge,
+            heightAfter: bm.maxHeight,
+            holesAfter: bm.holes,
+            holesDelta: 0,
+            heightDelta: 0,
+            boardAfter: boardNow,
+            flags: ["GAME_OVER", "TOP_OUT"],
+            gameOverReason: "topout"
+          });
+        }
         return;
       }
     }
@@ -195,6 +248,53 @@ class TetrioSimEngine {
     this.lastActionWasRotate = false;
     this.lastRotateWas90 = false;
     this.lastKickIndex = 0;
+    if (this.recordTelemetry && !this._usedHoldOnPiece) {
+      this.captureSpawnSnapshot(type);
+    }
+  }
+
+  boardAscii() {
+    let top = this.totalRows;
+    for (let r = 0; r < this.totalRows; r++) {
+      if (this.board[r].some((v) => v)) {
+        top = r;
+        break;
+      }
+    }
+    if (top === this.totalRows) return [];
+    const out = [];
+    for (let r = top; r < this.totalRows; r++) {
+      let s = "";
+      for (let c = 0; c < this.width; c++) {
+        const v = this.board[r][c];
+        if (!v) s += ".";
+        else if (v === "g") s += "G";
+        else if (typeof v === "string") s += v.toUpperCase();
+        else s += "#";
+      }
+      out.push(s);
+    }
+    return out;
+  }
+
+  captureSpawnSnapshot(type) {
+    const bm = this.measureBoard();
+    this._spawnSnapshot = {
+      spawnAtMs: Math.round(this.nowMs * 100) / 100,
+      spawnPiece: String(type).toUpperCase(),
+      holdBefore: this.hold ? String(this.hold).toUpperCase() : null,
+      next: this.bag.slice(0, 5).map((p) => String(p).toUpperCase()),
+      heightBefore: bm.maxHeight,
+      holesBefore: bm.holes,
+      pendingGarbageBefore: this.getPendingGarbageCount(),
+      b2bBefore: this.b2b,
+      comboBefore: this.combo,
+      surgeBefore: this.surgeCharge,
+      boardBefore: this.boardAscii()
+    };
+    this._pendingPlanTrace = null;
+    this._lastGarbageFlushed = 0;
+    this._lastLinesCancelled = 0;
   }
 
   spawnNext() {
@@ -227,7 +327,10 @@ class TetrioSimEngine {
         rem = 0;
       }
     }
-    if (cancelled > 0) this.stats.linesCancelled += cancelled;
+    if (cancelled > 0) {
+      this.stats.linesCancelled += cancelled;
+      this._lastLinesCancelled += cancelled;
+    }
     return rem;
   }
 
@@ -273,6 +376,7 @@ class TetrioSimEngine {
     }
 
     this.stats.garbageReceived += added;
+    this._lastGarbageFlushed += added;
     if (overflowed) {
       this.playing = false;
       this.gameoverreason = "topout";
@@ -495,6 +599,10 @@ class TetrioSimEngine {
       this.playing = false;
       this.gameoverreason = "lockout";
       this.falling = null;
+      if (this.recordTelemetry) {
+        const bm = this.measureBoard();
+        this.pushMoveTrace(p, ly, 0, tspinLv, allSpinMini, false, 0, 0, 0, 0, bm.holes, bm.maxHeight, "lockout");
+      }
       return;
     }
     if (allAboveVisible && cleared > 0) {
@@ -573,7 +681,13 @@ class TetrioSimEngine {
     } else {
       this.combo = 0;
       this.flushPendingGarbage(this.garbageCap);
-      if (!this.playing) return;
+      if (!this.playing) {
+        if (this.recordTelemetry) {
+          const bm = this.measureBoard();
+          this.pushMoveTrace(p, ly, cleared, tspinLv, allSpinMini, perfectClear, 0, 0, 0, 0, bm.holes, bm.maxHeight, this.gameoverreason);
+        }
+        return;
+      }
     }
 
     const fin = this.scorePieceFinesse(p.type, p.x, p.r);
@@ -588,28 +702,21 @@ class TetrioSimEngine {
     if (bm.maxHeight > this._maxStackHeight) this._maxStackHeight = bm.maxHeight;
 
     if (this.recordTelemetry) {
-      this.telemetry.push({
-        pieceIndex: this.stats.piecesplaced,
-        type: p.type,
-        x: p.x,
-        r: p.r,
-        y: ly,
-        held: this._usedHoldOnPiece,
-        keys: fin.actual,
-        execFaults: fin.execFaults,
-        finesseFaults: fin.finesseFaults,
+      this.pushMoveTrace(
+        p,
+        ly,
         cleared,
         tspinLv,
-        allSpinMini: allSpinMini && cleared > 0,
+        allSpinMini,
         perfectClear,
-        b2b: this.b2b,
-        combo: this.combo,
-        attack: attackThisClear + releasedSurge,
-        surgeReleased: releasedSurge,
-        holes: bm.holes,
-        height: bm.maxHeight,
-        atMs: Math.round(this.nowMs)
-      });
+        attackThisClear + releasedSurge,
+        releasedSurge,
+        fin.execFaults,
+        fin.finesseFaults,
+        bm.holes,
+        bm.maxHeight,
+        null
+      );
     }
 
     this._pieceKeys.length = 0;
@@ -641,6 +748,140 @@ class TetrioSimEngine {
 
     this.sleepFrames = this.areFrames;
     if (this.sleepFrames === 0) this.spawnNext();
+  }
+
+  pushMoveTrace(
+    p,
+    ly,
+    cleared,
+    tspinLv,
+    allSpinMini,
+    perfectClear,
+    attack,
+    surgeReleased,
+    execFaults,
+    finesseFaults,
+    holes,
+    maxHeight,
+    gameOverReason
+  ) {
+    const snap = this._spawnSnapshot;
+    this._spawnSnapshot = null;
+    const plan = this._pendingPlanTrace;
+    this._pendingPlanTrace = null;
+
+    const actualPiece = String(p.type).toUpperCase();
+    const stuckDrop = !!(plan && plan.stuckDrop);
+    const mismatch = !!(
+      plan &&
+      (plan.piece !== actualPiece || plan.x !== p.x || plan.r !== p.r || Math.abs(plan.y - ly) > 0)
+    );
+    const holesBefore = snap ? snap.holesBefore : 0;
+    const heightBefore = snap ? snap.heightBefore : 0;
+    const b2bBefore = snap ? snap.b2bBefore : 0;
+    const holesDelta = holes - holesBefore;
+    const heightDelta = maxHeight - heightBefore;
+
+    const flags = [];
+    if (mismatch) flags.push("MISDROP_MISMATCH");
+    if (stuckDrop) flags.push("STUCK_DROP");
+    if (holesDelta > 0) flags.push("HOLE_CREATED");
+    if (holesDelta >= 2) flags.push("MULTI_HOLE");
+    if (maxHeight >= 14) flags.push("HIGH_STACK");
+    if (b2bBefore >= 2 && this.b2b === 0) flags.push("B2B_BROKEN");
+    if (execFaults > 0) flags.push("EXEC_FAULT");
+    if (finesseFaults > 0) flags.push("FINESSE_FAULT");
+    if (plan && plan.replanCount > 0) flags.push("REPLAN");
+    if (this._lastGarbageFlushed > 0) flags.push("GARBAGE_FLUSHED");
+    if (gameOverReason) flags.push("GAME_OVER");
+
+    const keyMap = {
+      moveLeft: "left",
+      moveRight: "right",
+      rotateCW: "cw",
+      rotateCCW: "ccw",
+      rotate180: "180",
+      softDrop: "sd",
+      hardDrop: "hd",
+      hold: "hold"
+    };
+    const keys = this._pieceKeys.map((k) => keyMap[k] || k);
+
+    const rec = {
+      pieceIndex: this.stats.piecesplaced,
+      spawnAtMs: snap ? snap.spawnAtMs : Math.round(this.nowMs * 100) / 100,
+      lockAtMs: Math.round(this.nowMs * 100) / 100,
+      spawnPiece: snap ? snap.spawnPiece : actualPiece,
+      holdBefore: snap ? snap.holdBefore : this.hold ? String(this.hold).toUpperCase() : null,
+      next: snap ? snap.next : [],
+      heightBefore,
+      holesBefore,
+      pendingGarbageBefore: snap ? snap.pendingGarbageBefore : 0,
+      b2bBefore,
+      comboBefore: snap ? snap.comboBefore : 0,
+      surgeBefore: snap ? snap.surgeBefore : 0,
+      boardBefore: snap ? snap.boardBefore : [],
+      plan: plan || null,
+      actualPiece,
+      actualX: p.x,
+      actualR: p.r,
+      actualY: ly,
+      usedHold: this._usedHoldOnPiece,
+      keys,
+      keyCount: keys.length,
+      execFaults,
+      finesseFaults,
+      stuckDrop,
+      mismatch,
+      cleared,
+      tspinLv,
+      allSpinMini: !!(allSpinMini && cleared > 0),
+      perfectClear,
+      attack,
+      surgeReleased,
+      linesCancelled: this._lastLinesCancelled,
+      garbageFlushed: this._lastGarbageFlushed,
+      b2bAfter: this.b2b,
+      comboAfter: this.combo,
+      surgeAfter: this.surgeCharge,
+      heightAfter: maxHeight,
+      holesAfter: holes,
+      holesDelta,
+      heightDelta,
+      boardAfter: this.boardAscii(),
+      flags
+    };
+    if (gameOverReason) rec.gameOverReason = gameOverReason;
+    this.telemetry.push(rec);
+  }
+
+  getAnomalyDigest() {
+    const d = {
+      totalMoves: this.telemetry.length,
+      mismatches: [],
+      stuckDrops: [],
+      holeCreated: [],
+      multiHole: [],
+      b2bBroken: [],
+      highStack: [],
+      execFaults: [],
+      replans: []
+    };
+    for (let i = 0; i < this.telemetry.length; i++) {
+      const m = this.telemetry[i];
+      for (let j = 0; j < m.flags.length; j++) {
+        const f = m.flags[j];
+        if (f === "MISDROP_MISMATCH") d.mismatches.push(m.pieceIndex);
+        else if (f === "STUCK_DROP") d.stuckDrops.push(m.pieceIndex);
+        else if (f === "HOLE_CREATED") d.holeCreated.push(m.pieceIndex);
+        else if (f === "MULTI_HOLE") d.multiHole.push(m.pieceIndex);
+        else if (f === "B2B_BROKEN") d.b2bBroken.push(m.pieceIndex);
+        else if (f === "HIGH_STACK") d.highStack.push(m.pieceIndex);
+        else if (f === "EXEC_FAULT") d.execFaults.push(m.pieceIndex);
+        else if (f === "REPLAN") d.replans.push(m.pieceIndex);
+      }
+    }
+    return d;
   }
 
   doHold() {

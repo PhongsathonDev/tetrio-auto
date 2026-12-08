@@ -70,6 +70,7 @@ function createSandbox(engine, cfg) {
 
   const win = {
     __TA: { findGame: () => gameObj, getState: stateFn },
+    __TA_TELEMETRY: !!engine.recordTelemetry,
     localStorage: {
       getItem: (k) => (Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null),
       setItem: (k, v) => { storage[k] = String(v); }
@@ -145,6 +146,9 @@ function createSandbox(engine, cfg) {
         stuckDrops++;
         lastStuckSerial = win.__TA_BOT.bot.serial;
       }
+      if (engine.recordTelemetry && win.__TA_BOT.bot._lastPlanTrace) {
+        engine._pendingPlanTrace = win.__TA_BOT.bot._lastPlanTrace;
+      }
       engine.stepFrame(virtualNow);
     },
     summarize(nowMs, maxMs, overrideReason = null) {
@@ -204,6 +208,7 @@ function createSandbox(engine, cfg) {
         botError: win.__TA_BOT.bot.lastError
       };
       if (engine.recordTelemetry) {
+        summary.anomalies = engine.getAnomalyDigest();
         summary.telemetry = engine.telemetry;
       }
       return summary;

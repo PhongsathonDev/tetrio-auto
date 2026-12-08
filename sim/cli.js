@@ -78,6 +78,11 @@ function parseArgs(argv) {
     else if (a === "--compare") opts.compare = next();
     else if (a === "--baseline-check") opts.baselineCheck = true;
     else if (a === "--telemetry") opts.telemetry = true;
+    else if (a === "--trace") {
+      const p = next();
+      opts.telemetry = true;
+      if (!opts.save) opts.save = p;
+    }
     else if (a === "--test-rules") opts.testRules = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--verbose") opts.verbose = true;

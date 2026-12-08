@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-use crate::engine::{Key, TetrioSimEngine};
+use crate::engine::{Key, PlanTrace, TetrioSimEngine};
 use crate::planner::{
-    BitBoard, GravitySearchCtx, HumanStyleCfg, PlanStep, StrategyKind, choose_placement,
-    hold_margin_adjust, solve_pc,
+    BitBoard, CandidateSummary, GravitySearchCtx, HumanStyleCfg, PlanStep, StrategyKind,
+    choose_placement_traced, hold_margin_adjust, solve_pc,
 };
 use crate::rules::{Piece, Rng, get_kick_table};
 
@@ -621,6 +621,9 @@ impl BotPlayer {
                     self.dropped = true;
                     self.dropped_at = now_ms;
                     self.stuck_drops += 1;
+                    if let Some(ref mut pt) = eng.pending_plan_trace {
+                        pt.stuck_drop = true;
+                    }
                     self.next_at = now_ms + self.step_delay(act, strict_net, 1.0, 10.0);
                     return;
                 }
@@ -776,10 +779,16 @@ impl BotPlayer {
                 return;
             }
 
+            let mut top_cands: Vec<CandidateSummary> = Vec::new();
             let (best, pc_locked) = if let Some((false, Some(pc_cand))) = pc_hint {
                 (pc_cand, true)
             } else {
-                let Some(chosen) = choose_placement(
+                let top_opt = if eng.record_telemetry {
+                    Some(&mut top_cands)
+                } else {
+                    None
+                };
+                let Some(chosen) = choose_placement_traced(
                     &bb,
                     piece.piece,
                     piece.r,
@@ -803,6 +812,7 @@ impl BotPlayer {
                     g,
                     gctx,
                     &mut self.rng,
+                    top_opt,
                 ) else {
                     return;
                 };
@@ -861,7 +871,13 @@ impl BotPlayer {
                     } else {
                         None
                     };
-                    if let Some(alt_best) = choose_placement(
+                    let mut alt_cands: Vec<CandidateSummary> = Vec::new();
+                    let alt_top_opt = if eng.record_telemetry {
+                        Some(&mut alt_cands)
+                    } else {
+                        None
+                    };
+                    if let Some(alt_best) = choose_placement_traced(
                         &bb,
                         ap,
                         0,
@@ -885,7 +901,11 @@ impl BotPlayer {
                         g,
                         alt_gctx,
                         &mut self.rng,
+                        alt_top_opt,
                     ) {
+                        if eng.record_telemetry && !alt_cands.is_empty() {
+                            top_cands.extend(alt_cands.into_iter().take(2));
+                        }
                         let base_margin =
                             if is_human {
                                 let floor: f64 = if strict_net { 45.0 } else { 0.0 };
@@ -1018,6 +1038,40 @@ impl BotPlayer {
             });
             let use180 = !is_human || self.rng.next_f64() < style_cfg.use180_chance;
             self.is_replan = false;
+            if eng.record_telemetry {
+                let path_strs = best
+                    .path
+                    .as_ref()
+                    .map(|p| {
+                        p.iter()
+                            .map(|s| match s {
+                                PlanStep::MoveLeft => "L".to_string(),
+                                PlanStep::MoveRight => "R".to_string(),
+                                PlanStep::RotateCW => "CW".to_string(),
+                                PlanStep::RotateCCW => "CCW".to_string(),
+                                PlanStep::Rotate180 => "180".to_string(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                eng.pending_plan_trace = Some(PlanTrace {
+                    piece: piece.piece.upper().to_string(),
+                    x: best.x,
+                    r: best.r,
+                    y: best.y,
+                    score: (best.score * 100.0).round() / 100.0,
+                    tspin_lv: best.tspin_lv,
+                    is_tuck: best.tuck.is_some(),
+                    use_hold: eng.used_hold_on_piece,
+                    use_180: use180,
+                    use_das,
+                    pc_locked,
+                    replan_count: self.replan_count,
+                    path: path_strs,
+                    top_candidates: top_cands,
+                    stuck_drop: false,
+                });
+            }
             self.plan = Some(BotPlan {
                 r: best.r,
                 x: best.x,

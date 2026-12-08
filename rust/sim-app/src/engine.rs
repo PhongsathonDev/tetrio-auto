@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-use crate::planner::{BOARD_W, BitBoard, MAX_ROWS};
+use crate::planner::{BOARD_W, BitBoard, CandidateSummary, MAX_ROWS};
 use crate::rules::{ALL_PIECES, Piece, Rng, calc_clear_attack, get_kick_table, split_surge_waves};
+use serde::Serialize;
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +105,7 @@ pub struct EngineOpts {
     pub garbage_cap: i32,
     pub max_pieces: i32,
     pub are_frames: i32,
+    pub record_telemetry: bool,
 }
 
 impl Default for EngineOpts {
@@ -125,8 +127,183 @@ impl Default for EngineOpts {
             garbage_cap: 8,
             max_pieces: 160,
             are_frames: 0,
+            record_telemetry: false,
         }
     }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanTrace {
+    pub piece: String,
+    pub x: i32,
+    pub r: usize,
+    pub y: i32,
+    pub score: f64,
+    pub tspin_lv: i32,
+    pub is_tuck: bool,
+    pub use_hold: bool,
+    pub use_180: bool,
+    pub use_das: bool,
+    pub pc_locked: bool,
+    pub replan_count: i32,
+    pub path: Vec<String>,
+    pub top_candidates: Vec<CandidateSummary>,
+    pub stuck_drop: bool,
+}
+
+#[derive(Clone)]
+pub struct SpawnSnapshot {
+    pub spawn_at_ms: f64,
+    pub spawn_piece: String,
+    pub hold_before: Option<String>,
+    pub next: Vec<String>,
+    pub height_before: i32,
+    pub holes_before: i32,
+    pub pending_garbage_before: i32,
+    pub b2b_before: i32,
+    pub combo_before: i32,
+    pub surge_before: i32,
+    pub board_before: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveTrace {
+    pub piece_index: i32,
+    pub spawn_at_ms: f64,
+    pub lock_at_ms: f64,
+    pub spawn_piece: String,
+    pub hold_before: Option<String>,
+    pub next: Vec<String>,
+    pub height_before: i32,
+    pub holes_before: i32,
+    pub pending_garbage_before: i32,
+    pub b2b_before: i32,
+    pub combo_before: i32,
+    pub surge_before: i32,
+    pub board_before: Vec<String>,
+
+    pub plan: Option<PlanTrace>,
+
+    pub actual_piece: String,
+    pub actual_x: i32,
+    pub actual_r: usize,
+    pub actual_y: i32,
+    pub used_hold: bool,
+    pub keys: Vec<String>,
+    pub key_count: usize,
+    pub exec_faults: i32,
+    pub finesse_faults: i32,
+    pub stuck_drop: bool,
+    pub mismatch: bool,
+
+    pub cleared: i32,
+    pub tspin_lv: i32,
+    pub all_spin_mini: bool,
+    pub perfect_clear: bool,
+    pub attack: i32,
+    pub surge_released: i32,
+    pub lines_cancelled: i32,
+    pub garbage_flushed: i32,
+    pub b2b_after: i32,
+    pub combo_after: i32,
+    pub surge_after: i32,
+    pub height_after: i32,
+    pub holes_after: i32,
+    pub holes_delta: i32,
+    pub height_delta: i32,
+    pub board_after: Vec<String>,
+
+    pub flags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_over_reason: Option<String>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AnomalyDigest {
+    pub total_moves: usize,
+    pub mismatches: Vec<i32>,
+    pub stuck_drops: Vec<i32>,
+    pub hole_created: Vec<i32>,
+    pub multi_hole: Vec<i32>,
+    pub b2b_broken: Vec<i32>,
+    pub high_stack: Vec<i32>,
+    pub exec_faults: Vec<i32>,
+    pub replans: Vec<i32>,
+}
+
+impl AnomalyDigest {
+    pub fn from_moves(moves: &[MoveTrace]) -> Self {
+        let mut d = Self {
+            total_moves: moves.len(),
+            ..Default::default()
+        };
+        for m in moves {
+            for f in &m.flags {
+                match f.as_str() {
+                    "MISDROP_MISMATCH" => d.mismatches.push(m.piece_index),
+                    "STUCK_DROP" => d.stuck_drops.push(m.piece_index),
+                    "HOLE_CREATED" => d.hole_created.push(m.piece_index),
+                    "MULTI_HOLE" => d.multi_hole.push(m.piece_index),
+                    "B2B_BROKEN" => d.b2b_broken.push(m.piece_index),
+                    "HIGH_STACK" => d.high_stack.push(m.piece_index),
+                    "EXEC_FAULT" => d.exec_faults.push(m.piece_index),
+                    "REPLAN" => d.replans.push(m.piece_index),
+                    _ => {}
+                }
+            }
+        }
+        d
+    }
+}
+
+pub fn key_name(k: Key) -> &'static str {
+    match k {
+        Key::MoveLeft => "left",
+        Key::MoveRight => "right",
+        Key::RotateCW => "cw",
+        Key::RotateCCW => "ccw",
+        Key::Rotate180 => "180",
+        Key::SoftDrop => "sd",
+        Key::HardDrop => "hd",
+        Key::Hold => "hold",
+    }
+}
+
+pub fn board_ascii(board: &[[u8; BOARD_W]; MAX_ROWS], total_rows: usize) -> Vec<String> {
+    let mut top = total_rows;
+    for (r, row) in board.iter().enumerate().take(total_rows) {
+        if row.iter().any(|&v| v != 0) {
+            top = r;
+            break;
+        }
+    }
+    if top == total_rows {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(total_rows - top);
+    for row in board.iter().take(total_rows).skip(top) {
+        let mut s = String::with_capacity(BOARD_W);
+        for &v in row {
+            let ch = match v {
+                0 => '.',
+                b'g' => 'G',
+                b'i' => 'I',
+                b'o' => 'O',
+                b't' => 'T',
+                b'l' => 'L',
+                b'j' => 'J',
+                b's' => 'S',
+                b'z' => 'Z',
+                _ => '#',
+            };
+            s.push(ch);
+        }
+        out.push(s);
+    }
+    out
 }
 
 pub struct TetrioSimEngine {
@@ -196,6 +373,12 @@ pub struct TetrioSimEngine {
     pub events: Vec<InputEvent>,
     pub delayed_events: Vec<DelayedEvent>,
     pub now_ms: f64,
+    pub record_telemetry: bool,
+    pub telemetry: Vec<MoveTrace>,
+    pub pending_plan_trace: Option<PlanTrace>,
+    pub spawn_snapshot: Option<SpawnSnapshot>,
+    pub last_garbage_flushed: i32,
+    pub last_lines_cancelled: i32,
 }
 
 impl TetrioSimEngine {
@@ -276,6 +459,12 @@ impl TetrioSimEngine {
             events: Vec::with_capacity(16),
             delayed_events: Vec::new(),
             now_ms: 0.0,
+            record_telemetry: opts.record_telemetry,
+            telemetry: Vec::new(),
+            pending_plan_trace: None,
+            spawn_snapshot: None,
+            last_garbage_flushed: 0,
+            last_lines_cancelled: 0,
         };
         eng.refill_bag();
         eng.spawn_next();
@@ -327,6 +516,61 @@ impl TetrioSimEngine {
             self.playing = false;
             self.gameoverreason = Some("topout");
             self.falling = None;
+            if self.record_telemetry {
+                let (holes, max_height) = self.measure_board();
+                let board_now = board_ascii(&self.board, self.total_rows);
+                let next: Vec<String> = self
+                    .bag
+                    .iter()
+                    .take(5)
+                    .map(|p| p.upper().to_string())
+                    .collect();
+                self.telemetry.push(MoveTrace {
+                    piece_index: self.stats.piecesplaced + 1,
+                    spawn_at_ms: (self.now_ms * 100.0).round() / 100.0,
+                    lock_at_ms: (self.now_ms * 100.0).round() / 100.0,
+                    spawn_piece: piece.upper().to_string(),
+                    hold_before: self.hold.map(|p| p.upper().to_string()),
+                    next,
+                    height_before: max_height,
+                    holes_before: holes,
+                    pending_garbage_before: self.get_pending_garbage_count(),
+                    b2b_before: self.b2b,
+                    combo_before: self.combo,
+                    surge_before: self.surge_charge,
+                    board_before: board_now.clone(),
+                    plan: None,
+                    actual_piece: piece.upper().to_string(),
+                    actual_x: x,
+                    actual_r: 0,
+                    actual_y: iy as i32,
+                    used_hold: false,
+                    keys: Vec::new(),
+                    key_count: 0,
+                    exec_faults: 0,
+                    finesse_faults: 0,
+                    stuck_drop: false,
+                    mismatch: false,
+                    cleared: 0,
+                    tspin_lv: 0,
+                    all_spin_mini: false,
+                    perfect_clear: false,
+                    attack: 0,
+                    surge_released: 0,
+                    lines_cancelled: 0,
+                    garbage_flushed: 0,
+                    b2b_after: self.b2b,
+                    combo_after: self.combo,
+                    surge_after: self.surge_charge,
+                    height_after: max_height,
+                    holes_after: holes,
+                    holes_delta: 0,
+                    height_delta: 0,
+                    board_after: board_now,
+                    flags: vec!["GAME_OVER".into(), "TOP_OUT".into()],
+                    game_over_reason: Some("topout".into()),
+                });
+            }
             return;
         };
         self.falling = Some(FallingPiece {
@@ -342,6 +586,35 @@ impl TetrioSimEngine {
         self.last_action_was_rotate = false;
         self.last_rotate_was_90 = false;
         self.last_kick_index = 0;
+        if self.record_telemetry && !self.used_hold_on_piece {
+            self.capture_spawn_snapshot(piece);
+        }
+    }
+
+    pub fn capture_spawn_snapshot(&mut self, piece: Piece) {
+        let (holes_before, height_before) = self.measure_board();
+        let next: Vec<String> = self
+            .bag
+            .iter()
+            .take(5)
+            .map(|p| p.upper().to_string())
+            .collect();
+        self.spawn_snapshot = Some(SpawnSnapshot {
+            spawn_at_ms: (self.now_ms * 100.0).round() / 100.0,
+            spawn_piece: piece.upper().to_string(),
+            hold_before: self.hold.map(|p| p.upper().to_string()),
+            next,
+            height_before,
+            holes_before,
+            pending_garbage_before: self.get_pending_garbage_count(),
+            b2b_before: self.b2b,
+            combo_before: self.combo,
+            surge_before: self.surge_charge,
+            board_before: board_ascii(&self.board, self.total_rows),
+        });
+        self.pending_plan_trace = None;
+        self.last_garbage_flushed = 0;
+        self.last_lines_cancelled = 0;
     }
 
     pub fn spawn_next(&mut self) {
@@ -384,6 +657,7 @@ impl TetrioSimEngine {
         }
         if cancelled > 0 {
             self.stats.lines_cancelled += cancelled;
+            self.last_lines_cancelled += cancelled;
         }
         rem
     }
@@ -429,6 +703,7 @@ impl TetrioSimEngine {
         }
 
         self.stats.garbage_received += added;
+        self.last_garbage_flushed += added;
         if overflowed {
             self.playing = false;
             self.gameoverreason = Some("topout");
@@ -753,6 +1028,24 @@ impl TetrioSimEngine {
             self.playing = false;
             self.gameoverreason = Some("lockout");
             self.falling = None;
+            if self.record_telemetry {
+                let (holes, max_height) = self.measure_board();
+                self.push_move_trace(
+                    p,
+                    ly,
+                    0,
+                    tspin_lv,
+                    all_spin_mini,
+                    false,
+                    0,
+                    0,
+                    0,
+                    0,
+                    holes,
+                    max_height,
+                    Some("lockout"),
+                );
+            }
             return;
         }
         if all_above_visible && cleared > 0 {
@@ -790,6 +1083,8 @@ impl TetrioSimEngine {
             self.stats.quads += 1;
         }
 
+        let mut gross_attack = 0;
+        let mut released_surge = 0;
         if cleared > 0 {
             let atk = calc_clear_attack(
                 cleared,
@@ -805,12 +1100,13 @@ impl TetrioSimEngine {
             self.b2b = atk.new_b2b;
             self.max_b2b = self.max_b2b.max(self.b2b);
             self.surge_charge = atk.new_surge_charge;
+            released_surge = atk.released_surge;
             if atk.released_surge > 0 {
                 self.stats.surges_fired += 1;
                 self.stats.surge_lines += atk.released_surge;
             }
-            let gross = atk.attack_this_clear + atk.released_surge;
-            self.attack += gross;
+            gross_attack = atk.attack_this_clear + atk.released_surge;
+            self.attack += gross_attack;
 
             let rem_main = self.cancel_pending_garbage(atk.attack_this_clear);
             if rem_main > 0 {
@@ -830,6 +1126,24 @@ impl TetrioSimEngine {
             self.combo = 0;
             self.flush_pending_garbage(self.garbage_cap);
             if !self.playing {
+                if self.record_telemetry {
+                    let (holes, max_height) = self.measure_board();
+                    self.push_move_trace(
+                        p,
+                        ly,
+                        cleared,
+                        tspin_lv,
+                        all_spin_mini,
+                        perfect_clear,
+                        gross_attack,
+                        released_surge,
+                        0,
+                        0,
+                        holes,
+                        max_height,
+                        self.gameoverreason,
+                    );
+                }
                 return;
             }
         }
@@ -848,6 +1162,24 @@ impl TetrioSimEngine {
         self.piece_height_sum += i64::from(max_height);
         self.piece_hole_sum += i64::from(holes);
         self.max_stack_height = self.max_stack_height.max(max_height);
+
+        if self.record_telemetry {
+            self.push_move_trace(
+                p,
+                ly,
+                cleared,
+                tspin_lv,
+                all_spin_mini,
+                perfect_clear,
+                gross_attack,
+                released_surge,
+                exec_faults,
+                finesse_faults,
+                holes,
+                max_height,
+                None,
+            );
+        }
 
         self.piece_keys.clear();
         self.used_hold_on_piece = false;
@@ -879,6 +1211,157 @@ impl TetrioSimEngine {
         if self.sleep_frames == 0 {
             self.spawn_next();
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_move_trace(
+        &mut self,
+        p: FallingPiece,
+        ly: i32,
+        cleared: i32,
+        tspin_lv: i32,
+        all_spin_mini: bool,
+        perfect_clear: bool,
+        attack: i32,
+        surge_released: i32,
+        exec_faults: i32,
+        finesse_faults: i32,
+        holes: i32,
+        max_height: i32,
+        game_over_reason: Option<&'static str>,
+    ) {
+        let snap = self.spawn_snapshot.take();
+        let plan = self.pending_plan_trace.take();
+        let actual_piece = p.piece.upper().to_string();
+        let stuck_drop = plan.as_ref().is_some_and(|pt| pt.stuck_drop);
+        let mismatch = plan.as_ref().is_some_and(|pt| {
+            pt.piece != actual_piece || pt.x != p.x || pt.r != p.r || (pt.y - ly).abs() > 0
+        });
+        let holes_before = snap.as_ref().map_or(0, |s| s.holes_before);
+        let height_before = snap.as_ref().map_or(0, |s| s.height_before);
+        let b2b_before = snap.as_ref().map_or(0, |s| s.b2b_before);
+        let holes_delta = holes - holes_before;
+        let height_delta = max_height - height_before;
+
+        let mut flags: Vec<String> = Vec::new();
+        if mismatch {
+            flags.push("MISDROP_MISMATCH".into());
+        }
+        if stuck_drop {
+            flags.push("STUCK_DROP".into());
+        }
+        if holes_delta > 0 {
+            flags.push("HOLE_CREATED".into());
+        }
+        if holes_delta >= 2 {
+            flags.push("MULTI_HOLE".into());
+        }
+        if max_height >= 14 {
+            flags.push("HIGH_STACK".into());
+        }
+        if b2b_before >= 2 && self.b2b == 0 {
+            flags.push("B2B_BROKEN".into());
+        }
+        if exec_faults > 0 {
+            flags.push("EXEC_FAULT".into());
+        }
+        if finesse_faults > 0 {
+            flags.push("FINESSE_FAULT".into());
+        }
+        if plan.as_ref().is_some_and(|pt| pt.replan_count > 0) {
+            flags.push("REPLAN".into());
+        }
+        if self.last_garbage_flushed > 0 {
+            flags.push("GARBAGE_FLUSHED".into());
+        }
+        if game_over_reason.is_some() {
+            flags.push("GAME_OVER".into());
+        }
+
+        let keys: Vec<String> = self
+            .piece_keys
+            .iter()
+            .map(|&k| key_name(k).to_string())
+            .collect();
+        let key_count = keys.len();
+
+        let (
+            spawn_at_ms,
+            spawn_piece,
+            hold_before,
+            next,
+            pending_garbage_before,
+            combo_before,
+            surge_before,
+            board_before,
+        ) = match snap {
+            Some(s) => (
+                s.spawn_at_ms,
+                s.spawn_piece,
+                s.hold_before,
+                s.next,
+                s.pending_garbage_before,
+                s.combo_before,
+                s.surge_before,
+                s.board_before,
+            ),
+            None => (
+                (self.now_ms * 100.0).round() / 100.0,
+                actual_piece.clone(),
+                self.hold.map(|h| h.upper().to_string()),
+                Vec::new(),
+                0,
+                0,
+                0,
+                Vec::new(),
+            ),
+        };
+
+        self.telemetry.push(MoveTrace {
+            piece_index: self.stats.piecesplaced,
+            spawn_at_ms,
+            lock_at_ms: (self.now_ms * 100.0).round() / 100.0,
+            spawn_piece,
+            hold_before,
+            next,
+            height_before,
+            holes_before,
+            pending_garbage_before,
+            b2b_before,
+            combo_before,
+            surge_before,
+            board_before,
+            plan,
+            actual_piece,
+            actual_x: p.x,
+            actual_r: p.r,
+            actual_y: ly,
+            used_hold: self.used_hold_on_piece,
+            keys,
+            key_count,
+            exec_faults,
+            finesse_faults,
+            stuck_drop,
+            mismatch,
+            cleared,
+            tspin_lv,
+            all_spin_mini: all_spin_mini && cleared > 0,
+            perfect_clear,
+            attack,
+            surge_released,
+            lines_cancelled: self.last_lines_cancelled,
+            garbage_flushed: self.last_garbage_flushed,
+            b2b_after: self.b2b,
+            combo_after: self.combo,
+            surge_after: self.surge_charge,
+            height_after: max_height,
+            holes_after: holes,
+            holes_delta,
+            height_delta,
+            board_after: board_ascii(&self.board, self.total_rows),
+            flags,
+            game_over_reason: game_over_reason.map(str::to_string),
+        });
     }
 
     pub fn do_hold(&mut self) {

@@ -1082,6 +1082,29 @@
       all.sort((a, b) => b.score - a.score);
     }
 
+    if (typeof window !== "undefined" && window.__TA_TELEMETRY) {
+      const pUpper = String(type).toUpperCase();
+      const isHoldEval = !!(stateCtx && stateCtx.isHoldEval);
+      const topCands = [];
+      for (let i = 0; i < all.length && i < 4; i++) {
+        const c = all[i];
+        topCands.push({
+          piece: pUpper,
+          x: c.x,
+          r: c.r,
+          y: c.y,
+          score: Math.round(c.score * 100) / 100,
+          score1: Math.round(c.score1 * 100) / 100,
+          cleared: c.linesCleared || 0,
+          tspinLv: c.tspinLv || 0,
+          holes: c.holes || 0,
+          isTuck: !!c.tuck,
+          usedHold: isHoldEval
+        });
+      }
+      window.__TA_TELEMETRY_LAST = topCands;
+    }
+
     const best = all[0];
     // Avoid risky tucks unless they meaningfully beat straight drops.
     if (best.tuck) {
