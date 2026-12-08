@@ -159,7 +159,9 @@
           typeof entry.game.esm._frame === "number"
         ) {
           const curExact = entry.game.esm._frame + peekSubframeTenth(entry.game, now) / 10;
-          if (curExact - entry.downExactFrame < entry.minFrames) continue;
+          if (curExact >= entry.downExactFrame && curExact - entry.downExactFrame < entry.minFrames) {
+            continue;
+          }
         } else if (now - entry.downAt < entry.minFrames * (1000 / 60)) {
           continue;
         }
@@ -185,7 +187,9 @@
     if (now - prevUp.at < prevUp.cooldownMs) return false;
     if (prevUp.exactFrame != null && game && game.esm && typeof game.esm._frame === "number") {
       const curExact = game.esm._frame + peekSubframeTenth(game, now) / 10;
-      if (curExact - prevUp.exactFrame < prevUp.minGapFrames) return false;
+      if (curExact >= prevUp.exactFrame && curExact - prevUp.exactFrame < prevUp.minGapFrames) {
+        return false;
+      }
     } else if (now - prevUp.at < prevUp.minGapFrames * (1000 / 60)) {
       return false;
     }
@@ -217,10 +221,16 @@
       const esm = game && game.esm;
       const curFrame = esm && typeof esm._frame === "number" ? esm._frame : null;
       let tenth = peekSubframeTenth(game, now);
+      let slotsNeeded = 0;
+      for (let i = 0; i < keys.length; i++) {
+        if (i > 0) slotsNeeded += 2;
+        if (keys.indexOf(keys[i], i + 1) !== -1) slotsNeeded += 1;
+      }
+      if (tenth + slotsNeeded > 9) return false;
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         const hasRepeatLater = keys.indexOf(key, i + 1) !== -1;
-        tenth = Math.min(9, tenth + (i === 0 ? 0 : 2));
+        if (i > 0) tenth += 2;
         if (curFrame !== null) {
           lastPushGame = game;
           lastPushFrame = curFrame;
@@ -228,7 +238,7 @@
         }
         esm.Push("keydown", { key, subframe: tenth / 10 });
         if (hasRepeatLater) {
-          tenth = Math.min(9, tenth + 1);
+          tenth += 1;
           lastPushTenth = tenth;
           esm.Push("keyup", { key, subframe: tenth / 10 });
         } else {
@@ -444,7 +454,9 @@
       const minMs = fastMaster ? 22 : 34;
       if (bot.moveHeldDownExactFrame != null && typeof bot.moveHeldGame.esm._frame === "number") {
         const curExact = bot.moveHeldGame.esm._frame + peekSubframeTenth(bot.moveHeldGame, now) / 10;
-        if (curExact - bot.moveHeldDownExactFrame < minFrames) return false;
+        if (curExact >= bot.moveHeldDownExactFrame && curExact - bot.moveHeldDownExactFrame < minFrames) {
+          return false;
+        }
       } else if (now - bot.moveHeldDownAt < minMs) {
         return false;
       }
@@ -808,7 +820,7 @@
     }
 
     if (bot.dropped) {
-      if (now - bot.droppedAt > 2500) {
+      if (now - bot.droppedAt > (S.falling ? 400 : 2500)) {
         bot.dropped = false;
         bot.plan = null;
       } else {

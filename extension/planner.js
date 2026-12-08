@@ -1108,7 +1108,7 @@
         if (strategy === "allclear" && stackHeight <= 6) {
           beam3Cap = Math.min(limit, isHoldEval ? 4 : 7);
           beam2 = isHoldEval ? 2 : 4;
-        } else if (isB2bEngine) {
+        } else if (strategy === "b2bcombo") {
           if (isHoldEval) {
             beam3Cap = Math.min(limit, 4);
             beam2 = 2;
