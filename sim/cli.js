@@ -22,7 +22,9 @@ function parseArgs(argv) {
     mode: "human",
     style: "master",
     speedMs: 30,
-    sdf: 6,
+    sdf: 41,
+    dasMs: 86.7,
+    arrMs: 0,
     gravity: 0.02,
     net: "keyboard",
     scenario: "timed",
@@ -59,6 +61,8 @@ function parseArgs(argv) {
     else if (a === "--style") opts.style = next();
     else if (a === "--speed") opts.speedMs = Number(next());
     else if (a === "--sdf") opts.sdf = Number(next());
+    else if (a === "--das-ms") opts.dasMs = Number(next());
+    else if (a === "--arr-ms") opts.arrMs = Number(next());
     else if (a === "--gravity") opts.gravity = Number(next());
     else if (a === "--net") opts.net = next();
     else if (a === "--scenario") opts.scenario = next();
@@ -236,6 +240,8 @@ function runSuite(opts) {
       const eng = new TetrioSimEngine({
         seed,
         sdf: opts.sdf,
+        dasMs: opts.dasMs,
+        arrMs: opts.arrMs,
         gravity: opts.gravity,
         net: opts.net,
         allow180: opts.allow180,

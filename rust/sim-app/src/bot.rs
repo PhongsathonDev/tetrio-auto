@@ -548,7 +548,7 @@ impl BotPlayer {
                 } else if strict_net {
                     self.step_delay(act, strict_net, 0.48, 42.0)
                 } else if is_human {
-                    self.step_delay(act, strict_net, 0.42, 28.0)
+                    self.step_delay(act, strict_net, 0.36, 22.0)
                 } else {
                     24.0_f64.max(act)
                 };
@@ -557,11 +557,11 @@ impl BotPlayer {
             }
             self.move_held_release_at = 0.0;
             let wait_limit = if self.move_held_moved {
-                if strict_net { 240.0 } else { 160.0 }
+                if strict_net { 200.0 } else { 120.0 }
             } else if strict_net {
-                550.0
+                360.0
             } else {
-                420.0
+                260.0
             };
             if now_ms - self.move_held_moved_at >= wait_limit {
                 if !self.release_move_key(eng, false) {

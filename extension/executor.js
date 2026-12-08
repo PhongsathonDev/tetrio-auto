@@ -899,7 +899,7 @@
           const wait = strictNet
             ? stepDelay(0.48, 42)
             : isHuman
-            ? stepDelay(0.42, 28)
+            ? stepDelay(0.36, 22)
             : Math.max(24, act);
           bot.nextAt = now + wait;
         }
@@ -908,11 +908,11 @@
       bot.moveHeldReleaseAt = 0;
       const waitLimit = bot.moveHeldMoved
         ? strictNet
-          ? 240
-          : 160
+          ? 200
+          : 120
         : strictNet
-        ? 550
-        : 420;
+        ? 360
+        : 260;
       if (now - bot.moveHeldMovedAt >= waitLimit) {
         if (!releaseMoveKey(false)) return;
         if (bot.plan) bot.plan.useDas = false;

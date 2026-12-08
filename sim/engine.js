@@ -27,9 +27,9 @@ class TetrioSimEngine {
     this.height = opts.boardHeight || 20;
     this.buffer = opts.boardBuffer || 20;
     this.totalRows = this.height + this.buffer;
-    this.sdf = opts.sdf != null ? opts.sdf : 6;
-    this.dasMs = opts.dasMs != null ? opts.dasMs : 133;
-    this.arrMs = opts.arrMs != null ? opts.arrMs : 33;
+    this.sdf = opts.sdf != null ? opts.sdf : 41;
+    this.dasMs = opts.dasMs != null ? opts.dasMs : 86.7;
+    this.arrMs = opts.arrMs != null ? opts.arrMs : 0;
     this.allow180 = opts.allow180 !== false;
     this.allMiniPlus = opts.allMiniPlus !== false;
     this.gravity = opts.gravity != null ? opts.gravity : 0.02;
