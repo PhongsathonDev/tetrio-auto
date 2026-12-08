@@ -40,7 +40,9 @@
       extra && typeof extra.pendingGarbage === "number" ? Math.max(0, extra.pendingGarbage) : 0;
     const h = board.length;
     const w = board[0].length;
-    const b = board.map((row) => row.map((v) => (v == null || v === 0 ? 0 : 1)));
+    const b = board.map((row) =>
+      row.map((v) => (v == null || v === 0 ? 0 : v === "#" || v === 2 || v === "solid" ? 2 : 1))
+    );
 
     let maxRow = -1;
     let placedMask = 0;
@@ -56,7 +58,7 @@
     for (let r = 0; r < h; r++) {
       let isFull = 1;
       for (let c = 0; c < w; c++) {
-        if (!b[r][c]) {
+        if (b[r][c] !== 1) {
           isFull = 0;
           break;
         }

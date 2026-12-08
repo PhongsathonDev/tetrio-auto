@@ -15,6 +15,7 @@ const WT: [f64; 6] = [
 #[derive(Clone, Copy)]
 pub struct BitBoard {
     pub rows: [u16; MAX_ROWS],
+    pub solid_rows: u64,
     pub h: usize,
     pub w: usize,
 }
@@ -22,17 +23,26 @@ pub struct BitBoard {
 impl BitBoard {
     pub fn from_bytes(board: &[[u8; BOARD_W]; MAX_ROWS]) -> Self {
         let mut rows = [0u16; MAX_ROWS];
+        let mut solid_rows = 0u64;
         for (r, row) in board.iter().enumerate() {
             let mut m = 0u16;
+            let mut all_solid = true;
             for (c, &v) in row.iter().enumerate() {
                 if v != 0 {
                     m |= 1u16 << c;
                 }
+                if v != b'#' {
+                    all_solid = false;
+                }
             }
             rows[r] = m;
+            if all_solid {
+                solid_rows |= 1u64 << r;
+            }
         }
         Self {
             rows,
+            solid_rows,
             h: MAX_ROWS,
             w: BOARD_W,
         }
@@ -118,11 +128,13 @@ pub(super) fn eval_board_inner(
     let (mut full_rows, mut full_len, mut dst) = ([0usize; 4], 0usize, h);
     let mut a = BitBoard {
         rows: [0u16; MAX_ROWS],
+        solid_rows: 0,
         h,
         w,
     };
     for r in (0..h).rev() {
-        if b.rows[r] == full_mask {
+        let is_solid = (b.solid_rows >> r) & 1 != 0;
+        if !is_solid && b.rows[r] == full_mask {
             if full_len < 4 {
                 full_rows[full_len] = r;
                 full_len += 1;
@@ -130,6 +142,9 @@ pub(super) fn eval_board_inner(
         } else {
             dst -= 1;
             a.rows[dst] = b.rows[r];
+            if is_solid {
+                a.solid_rows |= 1u64 << dst;
+            }
         }
     }
 

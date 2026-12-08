@@ -403,4 +403,42 @@ mod tests {
         assert!((qp.climb_speed - 1.0).abs() < 1e-6);
         assert!((qp.altitude - 0.25 * frame_ms / 1000.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn planner_ignores_solid_garbage_rows_as_clearable() {
+        let mut eng = TetrioSimEngine::new(&EngineOpts {
+            seed: 11,
+            scenario: "zen",
+            ..Default::default()
+        });
+        eng.add_solid_garbage(2);
+        let bb = eng.bitboard();
+        assert_eq!(
+            bb.solid_rows & (1u64 << (eng.total_rows - 1)),
+            1u64 << (eng.total_rows - 1)
+        );
+        assert_eq!(
+            bb.solid_rows & (1u64 << (eng.total_rows - 2)),
+            1u64 << (eng.total_rows - 2)
+        );
+        let mut bot = crate::bot::BotPlayer::new(
+            crate::bot::BotCfg::new("bot", "master", "clean", 28.0, true, true),
+            11,
+        );
+        let frame_ms = 1000.0 / 60.0;
+        let mut t = 0.0;
+        while eng.stats.piecesplaced == 0 && t < 5000.0 {
+            t += frame_ms;
+            while bot.next_loop_at <= t {
+                let lt = bot.next_loop_at;
+                bot.tick(&mut eng, lt);
+                bot.next_loop_at = lt + 8.0;
+            }
+            eng.step_frame(t);
+        }
+        assert_eq!(eng.stats.piecesplaced, 1);
+        assert_eq!(eng.stats.lines, 0);
+        assert!(eng.board[eng.total_rows - 1].iter().all(|&v| v == b'#'));
+        assert!(eng.board[eng.total_rows - 2].iter().all(|&v| v == b'#'));
+    }
 }
