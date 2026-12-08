@@ -1238,10 +1238,10 @@
           if (linesCleared > 0 && combo > 0) {
             adj += Math.min(8, combo) * 12;
           }
-          if (b2b >= 10 && spawnH === 16 && curHeight < 19 && linesCleared > 0 && linesCleared < 4 && tspin === 0) {
-            adj -= 120;
+          if (b2b >= 2 && holes === 0 && spawnH === 16 && curHeight < 19 && linesCleared > 0 && linesCleared < 4 && tspin === 0) {
+            adj -= 220;
           } else if (b2b >= 2 && curHeight < 15 && linesCleared > 0 && linesCleared < 4 && tspin === 0) {
-            adj -= 48;
+            adj -= 64;
           }
           if (prevHoles >= 0) {
             if (holes < curHoles) adj += (curHoles - holes) * 24;
@@ -1287,9 +1287,9 @@
           adj += 22 + Math.min(8, combo) * 14;
         }
 
-        if (curHeight < 20) {
+        if (curHeight < 18) {
           if (colHeights[wellCol] === 0) adj += 32;
-          if (placedInCol(wellCol) && tsd.tSlots === 0 && linesCleared < 4 && tspin === 0) {
+          if (placedInCol(wellCol) && linesCleared < 4) {
             adj -= b2b > 0 ? 250 : holes === 0 ? 95 : 55;
           }
         }
@@ -1308,6 +1308,9 @@
         if (stackBump > 4) adj -= (stackBump - 4) * 3;
         const spread = Math.max(0, stackMax - stackMin);
         if (spread > 3) adj -= (spread - 3) * 3;
+        if (holes === 0 && linesCleared === 0 && stackMin > 0) {
+          adj += Math.min(8, stackMin) * 6;
+        }
 
         const tsdScale =
           maxHeight >= 13 || holes > 1

@@ -772,16 +772,17 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.lc > 0 && args.combo > 0 {
             adj += f64::from(args.combo.min(8)) * 12.0;
         }
-        if args.b2b >= 10
+        if args.b2b >= 2
+            && args.holes == 0
             && spawn_h == 16
             && ch_h < 19
             && args.lc > 0
             && args.lc < 4
             && args.tspin == 0
         {
-            adj -= 120.0;
+            adj -= 220.0;
         } else if args.b2b >= 2 && ch_h < 15 && args.lc > 0 && args.lc < 4 && args.tspin == 0 {
-            adj -= 48.0;
+            adj -= 64.0;
         }
         if args.prev_holes >= 0 {
             if args.holes < ch {
@@ -841,7 +842,7 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
             adj += 32.0;
         }
         let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
-        if placed_in_well && slots == 0 && args.lc < 4 && args.tspin == 0 {
+        if placed_in_well && args.lc < 4 {
             adj -= if args.b2b > 0 {
                 250.0
             } else if args.holes == 0 {
@@ -875,6 +876,9 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     let spread = (stack_max - stack_min).max(0);
     if spread > 3 {
         adj -= f64::from(spread - 3) * 3.0;
+    }
+    if args.holes == 0 && args.lc == 0 && stack_min > 0 {
+        adj += f64::from(stack_min.min(8)) * 6.0;
     }
 
     let tsd_scale = if args.max_h >= 13 || args.holes > 1 {
@@ -1014,7 +1018,7 @@ fn score_zenith(args: &StrategyScoreArgs<'_>) -> f64 {
             adj += 18.0;
         }
         let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
-        if placed_in_well && slots == 0 && args.lc < 4 && args.tspin == 0 {
+        if placed_in_well && args.lc < 4 {
             adj -= if args.holes == 0 { 26.0 } else { 14.0 };
         }
     }

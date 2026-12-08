@@ -125,7 +125,14 @@ fn parse_args() -> CliOpts {
             "--save" => o.save = Some(next(&mut i)),
             "--telemetry" => o.telemetry = true,
             "--trace" => {
-                let p = next(&mut i);
+                let p = if args
+                    .get(i + 1)
+                    .is_some_and(|s| !s.is_empty() && !s.starts_with("--"))
+                {
+                    next(&mut i)
+                } else {
+                    "sim_trace.json".to_string()
+                };
                 o.telemetry = true;
                 o.trace = Some(p.clone());
                 if o.save.is_none() {
