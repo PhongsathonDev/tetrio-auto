@@ -119,7 +119,7 @@
     },
     master: {
       label: "Master",
-      beam: 8,
+      beam: 10,
       thinkMin: 0.75,
       thinkMax: 1.35,
       pauseChance: 0.01,
@@ -128,16 +128,16 @@
       preDropMin: 0.18,
       preDropMax: 0.48,
       arrFactor: 0.32,
-      temp: 1.4,
-      maxGap: 1.8,
-      slipChance: 0.002,
-      slipGap: 3.5,
+      temp: 0,
+      maxGap: 0,
+      slipChance: 0,
+      slipGap: 0,
       moveFirstChance: 0.04,
-      overshootChance: 0.002,
-      use180Chance: 0.98,
-      dasFinesseChance: 0.99,
-      holdMarginMin: 18,
-      holdMarginMax: 28
+      overshootChance: 0,
+      use180Chance: 1,
+      dasFinesseChance: 1,
+      holdMarginMin: 8,
+      holdMarginMax: 14
     }
   };
 
