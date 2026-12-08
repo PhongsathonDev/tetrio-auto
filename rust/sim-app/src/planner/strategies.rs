@@ -756,14 +756,14 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
     } else {
         args.max_h
     };
-    let (tsd_adj, slots, _well_edge) = if args.max_h >= 15 || args.holes > 1 {
+    let (tsd_adj, slots, _well_edge) = if args.max_h >= 16 || args.holes > 8 {
         (0.0, 0, false)
     } else {
-        score_tsd_targets(args.board, args.holes, 0)
+        score_tsd_targets(args.board, args.holes, if ch > 0 { 2 } else { 0 })
     };
     let spawn_h = args.col_heights[3..=6].iter().copied().max().unwrap_or(0);
-    let in_emergency = !(slots > 0 && args.holes <= 2 && spawn_h < 16 && ch_h < 20)
-        && (spawn_h >= 16 || ch_h >= 20);
+    let in_emergency = !(slots > 0 && args.holes <= 4 && spawn_h < 15 && ch_h < 18)
+        && (spawn_h >= 15 || ch_h >= 18 || (ch >= 4 && ch_h >= 12));
 
     if in_emergency {
         let p = [96.0, 120.0, 64.0, 32.0, 82.0, 16.0, 18.0, 14.0, 0.0, 0.0];
@@ -814,7 +814,11 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         155.0 + b2b_boost
     } else if args.lc > 0 {
         if args.b2b > 0 {
-            -650.0
+            if ch >= 3 && ch_h >= 12 {
+                f64::from(ch - args.holes).max(0.0) * 32.0 - 20.0
+            } else {
+                -650.0
+            }
         } else if args.holes == 0 && ch_h < 10 {
             -(160.0 + f64::from(args.lc) * 14.0)
         } else if args.holes < ch {
@@ -826,12 +830,15 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         }
     } else if args.max_h >= 9 {
         // Discourage stacking higher without firing a B2B clear when stack is already mid-high.
-        -f64::from(args.max_h - 8) * 11.0
+        -f64::from(args.max_h - 8) * if ch > 0 { 18.0 } else { 11.0 }
     } else {
         0.0
     };
     if args.piece_upper == "T" && args.tspin == 0 && args.lc > 0 {
         adj -= 70.0;
+    }
+    if is_b2b_clear && args.holes < ch {
+        adj += f64::from(ch - args.holes) * 42.0;
     }
     if is_b2b_clear && args.combo > 0 {
         adj += 22.0 + f64::from(args.combo.min(8)) * 14.0;
@@ -842,7 +849,7 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
             adj += 32.0;
         }
         let placed_in_well = wc < 31 && ((args.placed_mask >> wc) & 1 != 0);
-        if placed_in_well && args.lc < 4 {
+        if placed_in_well && args.lc < 4 && (ch == 0 || args.col_heights[wc] <= 2) {
             adj -= if args.b2b > 0 {
                 250.0
             } else if args.holes == 0 {
@@ -857,7 +864,14 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         adj += 36.0;
     }
     if args.covered_blocks > 0 {
-        adj -= f64::from(args.covered_blocks) * 6.0;
+        let cov_pen = if ch > 0 && slots > 0 {
+            1.0
+        } else if ch > 0 {
+            3.0
+        } else {
+            6.0
+        };
+        adj -= f64::from(args.covered_blocks) * cov_pen;
     }
     let mut stack_bump = 0;
     let mut stack_min = i32::MAX;
@@ -881,8 +895,14 @@ fn score_b2bcombo(args: &StrategyScoreArgs<'_>) -> f64 {
         adj += f64::from(stack_min.min(8)) * 6.0;
     }
 
-    let tsd_scale = if args.max_h >= 13 || args.holes > 1 {
+    let tsd_scale = if args.max_h >= 15 || (ch == 0 && args.holes > 1) || args.holes > 8 {
         0.0
+    } else if ch > 0 {
+        if args.hold_upper == "T" || args.piece_upper == "T" {
+            1.55
+        } else {
+            1.15
+        }
     } else if args.hold_upper == "T" || args.piece_upper == "T" {
         0.78
     } else if args.holes == 0 {
