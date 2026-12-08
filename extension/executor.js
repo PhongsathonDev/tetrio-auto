@@ -757,7 +757,7 @@
     }
 
     const piece = S.falling;
-    if (!piece) {
+    if (!piece || !Number.isFinite(piece.x) || !Number.isFinite(piece.r)) {
       bot.status = "spawning";
       return;
     }
@@ -1495,8 +1495,20 @@
       bot.nextAt = now + stepDelay(mult, 16);
     };
 
+    const buildMoveKeys = (targetX) => {
+      const dx = targetX - piece.x;
+      if (!Number.isFinite(dx)) return null;
+      const steps = Math.round(Math.abs(dx));
+      if (steps <= 0) return null;
+      const dir = dx > 0 ? 1 : -1;
+      const count = Math.min(steps, Math.max(1, Math.floor(maxBatch) || 1));
+      const key = dir > 0 ? "moveRight" : "moveLeft";
+      return { dir, key, keys: new Array(count).fill(key) };
+    };
+
     const moveTowardX = (targetX, allowDas = false, mult = 0.88) => {
       if (isHuman && hasHeldMoveKey()) return;
+      if (!Number.isFinite(targetX)) return;
       const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
       if (allowDas && (isHuman || strictNet)) {
         const dasInfo = findDasTarget(game, S.board, piece.type, piece.r, piece.x, targetX, pyCeil);
@@ -1505,13 +1517,11 @@
           return;
         }
       }
-      const dx = targetX - piece.x;
-      const dir = dx > 0 ? 1 : -1;
-      const count = Math.min(Math.abs(dx), maxBatch);
-      const key = dir > 0 ? "moveRight" : "moveLeft";
-      if (isHuman && !canPressHumanKey(game, key, now)) return;
+      const move = buildMoveKeys(targetX);
+      if (!move) return;
+      if (isHuman && !canPressHumanKey(game, move.key, now)) return;
       const fromX = piece.x;
-      if (!send(game, new Array(count).fill(key), isHuman)) return;
+      if (!send(game, move.keys, isHuman)) return;
       bot.pending = { kind: "move", at: now, fromX };
       bot.nextAt = now + stepDelay(mult, 12);
     };
@@ -1693,11 +1703,9 @@
           if (isHuman) return;
         }
       }
-      const dx = bot.plan.x - piece.x;
-      const dir = dx > 0 ? 1 : -1;
-      const count = Math.min(Math.abs(dx), maxBatch);
-      const key = dir > 0 ? "moveRight" : "moveLeft";
-      const keys = new Array(count).fill(key);
+      const move = buildMoveKeys(bot.plan.x);
+      if (!move) return;
+      const { dir, keys } = move;
       const fromX = piece.x;
       if (!send(game, keys, isHuman)) return;
       bot.pending = { kind: "move", at: now, fromX };
