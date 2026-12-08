@@ -1,100 +1,101 @@
-# TETR.IO Rules & Technical Reference for AI (`tetrio-auto`)
+# TETR.IO Rules & Technical Reference (`tetrio-auto`)
 
-> เอกสารอ้างอิงกฎกติกา TETR.IO (รวม Season 2+), ฟิสิกส์ของตัวเกม, ตารางหมุนเตะ (SRS / SRS+), ตารางดาเมจ/Combo/Surge และระบบ Garbage เพื่อใช้เป็นแหล่งความจริงในการพัฒนา [extension/strategies.js](extension/strategies.js), [extension/planner.js](extension/planner.js), [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js) และ `rust/sim-app` โดยไม่ต้องเดา
+Reference for TETR.IO Season 2+ rules, engine physics, rotation kicks (`SRS` / `SRS+` / `180`), attack/combo/Surge math, and garbage handling. Used as the source of truth for [extension/strategies.js](extension/strategies.js), [extension/planner.js](extension/planner.js), [extension/executor.js](extension/executor.js), [sim/engine.js](sim/engine.js), [sim_units/rules.js](sim_units/rules.js), and `rust/sim-app`.
 
----
+## 1. Board & Coordinate System (`MAIN` World Engine)
 
-## 1. กระดานและพิกัดภายในของ TETR.IO (`MAIN` World Engine)
+- **Dimensions:** `10` columns (`0..9`), `40` rows (`boardHeight = 20` visible rows `20..39`, `boardBuffer = 20` hidden top rows `0..19`).
+- **Y-axis:** `y = 0` is the top of the buffer; `y = 39` is the bottom floor.
+- **Piece spawn (`piece.spawn`):** `x = 4`, `y ~= 17.97..17.99` (`sim/engine.js` uses `17.98`), `r = 0`.
+- **Grid row conversion (`Math.ceil`):** Collision checks convert `piece.y` via `Math.ceil(piece.y)`. A piece resting on row `38` stops at `y = 37.98` (`floorY - 0.02`, so `Math.ceil(37.98) === 38`).
+- **Lock delay:** `30` frames (`0.5 s` at `60 FPS`). While resting on the stack, `piece.locking` increments (`1..30`). Moving or rotating resets `locking` up to **`15` times** per piece.
+- **Randomizer & Hold:** Standard `7-bag`, `1` Hold per falling piece (`S.holdlocked`).
+- **Input modes (`esm._type`):**
+  - `"keyboard"`: Solo modes (`40L`, `Blitz`, `Zen`, `Custom`) and `Quick Play / Zenith Tower`. Accepts batched inputs.
+  - `"socket"`: Server-validated online rooms (`Tetra League`, `Custom`). Sends one column step per action (`strictNet`).
+  - `"replay"`: Replay or spectator mode (`controllable === false`).
+- **Soft drop (`SDF`):** `SDF = 41` (`INF`) drops to the floor in 1 frame; `SDF = 6` takes roughly `25-35` frames from spawn to floor.
 
-- **ขนาดบอร์ด**: `10` คอลัมน์ (`0..9`), `40` แถว (`boardHeight = 20` ช่องมองเห็นคือแถว `20..39`, `boardBuffer = 20` แถวบนสุดที่ซ่อนคือ `0..19`)
-- **แกนพิกัด (`y` ลงล่าง)**: `y = 0` คือบนสุด, `y = 39` คือพื้นล่างสุดของกระดาน
-- **จุดเกิดชิ้น (`piece.spawn`)**: `x = 4`, `y ≈ 17.97..17.99`, `r = 0`
-- **การแปลงเป็นแถวกริด (`ceil`)**: ตัวเกมเทียบการชนบนกริดด้วย `Math.ceil(piece.y)` เช่น `y = 17.98` อยู่แถว `18`; ตอนตกแตะพื้นแถว `38` ตัวเกมจะหยุด `piece.y` แถว `37.98` (`floorY - 0.02`, `Math.ceil === 38`)
-- **Lock Delay**: `30` เฟรม (`0.5` วินาทีที่ `60 FPS`) ระหว่างชิ้นหยุดนิ่งบนกองจะเพิ่มค่า `piece.locking` (`1..30`); การขยับหรือหมุนรีเซ็ต `locking` ได้สูงสุด **`15` ครั้ง** ต่อชิ้น
-- **ระบบสุ่ม & Hold**: `7-bag` มาตรฐาน, ใช้ `Hold` ได้ 1 ครั้งต่อชิ้นที่ตก (`S.holdlocked`)
-- **Input Modes (`esm._type`)**:
-  - `"keyboard"`: โหมด Solo (40L, Blitz, Zen, Custom) และ Quick Play / Zenith Tower → ส่งเป็น batch ได้
-  - `"socket"`: โหมดออนไลน์ที่เซิร์ฟเวอร์ตรวจสตรีม (Tetra League, ห้อง Custom) → ส่งได้ทีละ 1 ช่อง (`strictNet`)
-  - `"replay"`: ดูรีเพลย์/สเปกเทต → คุมไม่ได้ (`controllable === false`)
-- **Handling & Soft Drop**: `SDF = 41` คือ `INF` (ตกถึงพื้นใน 1 เฟรม); ค่าปกติ เช่น `SDF = 6` ใช้เวลา ~25–35 เฟรมในการตกจากบนลงพื้น
+## 2. Rotation Kicks (`SRS` / `SRS+` / `180`) & Spin Detection
 
----
-
-## 2. ระบบหมุนเตะ (SRS / SRS+ / 180° Kicks & Spin Detection)
-
-- **สถานะการหมุน (`r`)**: `0` = Spawn (North), `1` = CW (East), `2` = 180 (South), `3` = CCW (West)
-- **JLSTZ / T Kick Table (Screen coords `y` ลงล่าง, ตรงกับ `extension/planner.js`)**:
+- **Rotation states (`r`):** `0` = Spawn (North), `1` = CW (East), `2` = 180 (South), `3` = CCW (West).
+- **JLSTZ / T Kick Table (screen coordinates, `y` down, matching [extension/planner.js](extension/planner.js) and [sim_units/rules.js](sim_units/rules.js)):**
   - `0 -> 1`: `[0,0], [-1,0], [-1,-1], [0,+2], [-1,+2]`
   - `1 -> 2`: `[0,0], [+1,0], [+1,+1], [0,-2], [+1,-2]`
   - `2 -> 3`: `[0,0], [+1,0], [+1,-1], [0,+2], [+1,+2]`
   - `3 -> 0`: `[0,0], [-1,0], [-1,+1], [0,-2], [-1,-2]`
-  - *CCW*: กลับเครื่องหมาย `[-dx, -dy]` ของคู่ย้อนกลับ `[to -> from]`
-- **SRS+ I-Piece Kick Table** (ค่าเริ่มต้นของ TETR.IO เพื่อให้ชิ้น `I` สมมาตรซ้าย-ขวา; ในรูป Wiki `y` ขึ้นบน vs Screen coords `y` ลงล่าง):
-  - `0 -> 1` (Screen `y` down): `[0,0], [+1,0], [-2,0], [-2,+1], [+1,-2]` *(Wiki `y` up: `(0,0), (+1,0), (-2,0), (-2,-1), (+1,+2)`)*
-  - `1 -> 0` (Screen `y` down): `[0,0], [-1,0], [+2,0], [-1,+2], [+2,-1]` *(Wiki `y` up: `(0,0), (-1,0), (+2,0), (-1,-2), (+2,+1)`)*
-  - *(รอบหมุนอื่นของ `I` ใน SRS+ ใช้แพทเทิร์นเดียวกับ `0->1` / `1->0` สลับกันตามจังหวะ CW/CCW)*
-- **กฎทางคณิตศาสตร์ของ Test-5 TST (`k === 4`, kick `[±1, +2]`)**:
-  - ท่าเตะ TST ลงลึก 2 ช่อง (`0->1`, `0->3`, `2->1`, `2->3`) **ต้องมีการสไลด์ชิ้น `T` (`r=0`/`r=2`) เข้าใต้หลังคา 1–2 ช่องก่อนหมุนเสมอ** เพราะถ้าหย่อนลงตรงๆ ได้โดยไม่ติดหลังคา kick `k = 1` (`[±1, 0]`) จะผ่านก่อนเสมอและไม่มีวันลงถึง `k = 4`
-- **การตรวจ T-Spin**:
-  1. แอคชันสำเร็จล่าสุดก่อนล็อกต้องเป็นการหมุน (`rotate`) และห้ามขยับ/ตกต่อหลังหมุน
-  2. มุมทแยงทั้ง 4 รอบศูนย์กลาง `T` ต้องตันอย่างน้อย **3 จาก 4 มุม** (ขอบกระดานซ้าย/ขวา/ล่างนับเป็นตัน)
-  3. **Full T-Spin**: มุมหน้า (2 มุมทิศหัว `T`) ตันครบทั้งคู่ **หรือ** ใช้ Test-5 kick (`k === 4`)
-  4. ถ้าตรงเงื่อนไข 1+2 แต่ไม่เข้าข้อ 3 = **T-Spin Mini**
-- **All-Spins (`All-Mini+` ใน Season 2)**:
-  - ชิ้นที่ไม่ใช่ `T` (`I, J, L, S, Z, O`) ที่หมุนล็อกเข้าช่องแคบได้แบบไม่ขยับจะนับเป็น Mini Spin — ส่งเส้นตรงน้อยมาก **แต่เริ่มและต่อโซ่ B2B / ชาร์จ Surge ได้เหมือน T-Spin**
+  - *CCW (`d = 3`):* negate `[-dx, -dy]` of the reverse CW pair (`to -> from`).
+- **SRS+ I-Piece Kick Table (screen coordinates, `y` down):**
+  - `0 -> 1`: `[0,0], [+1,0], [-2,0], [-2,+1], [+1,-2]`
+  - `1 -> 0`: `[0,0], [-1,0], [+2,0], [-1,+2], [+2,-1]`
+  - `1 -> 2`: `[0,0], [-1,0], [+2,0], [-1,-2], [+2,+1]`
+  - `2 -> 1`: `[0,0], [+1,0], [-2,0], [+1,+2], [-2,-1]`
+  - `2 -> 3`: `[0,0], [-1,0], [+2,0], [-1,+2], [+2,-1]`
+  - `3 -> 2`: `[0,0], [+1,0], [-2,0], [+1,-2], [-2,+1]`
+  - `3 -> 0`: `[0,0], [+1,0], [-2,0], [+1,+2], [-2,-1]`
+  - `0 -> 3`: `[0,0], [-1,0], [+2,0], [+2,+1], [-1,-2]`
+- **180-Degree Kick Table (`KICKS_180`, `y` down):**
+  - `r = 0 -> 2`: `[0,0], [0,-1], [+1,-1], [-1,-1], [+1,0], [-1,0]`
+  - `r = 1 -> 3`: `[0,0], [+1,0], [+1,-2], [+1,-1], [0,-2], [0,-1]`
+  - `r = 2 -> 0`: `[0,0], [0,+1], [-1,-1], [+1,-1], [-1,0], [+1,0]`
+  - `r = 3 -> 1`: `[0,0], [-1,0], [-1,-2], [-1,-1], [0,-2], [0,-1]`
+- **Test-5 TST Kick Rule (`k === 4`, kick `[±1, +2]`):**
+  - Dropping 2 rows via a TST kick (`0->1`, `0->3`, `2->1`, `2->3`) requires sliding the `T` piece (`r = 0` or `r = 2`) under an overhang by `1-2` cells before rotating. Dropping straight down without an overhang passes `k = 1` (`[±1, 0]`) first and never reaches `k = 4`.
+- **T-Spin Detection:**
+  1. The last successful action before locking must be a rotation (`rotate`), with no movement or drop afterward.
+  2. At least **3 of the 4** diagonal corners around the `T` center must be occupied (left, right, and bottom board walls count as occupied).
+  3. **Full T-Spin:** Both front corners (facing the `T` head) are occupied, **or** the rotation used the Test-5 kick (`k === 4`).
+  4. **T-Spin Mini:** Conditions 1 and 2 pass, but condition 3 does not.
+- **All-Spins (`All-Mini+` in Season 2):**
+  - Non-`T` pieces (`I, J, L, S, Z, O`) rotated into a tight slot with no subsequent movement count as Mini Spins. They deal minimal base lines (`max(0, cleared - 1)`), **but start/continue B2B chains and charge Surge**.
 
----
+## 3. Attack Table & Multipliers (TETR.IO Season 2+)
 
-## 3. ตารางโจมตีและตัวคูณ (TETR.IO Season 2+)
+### Base Attack (before B2B and Combo)
 
-### Base Attack (ก่อนบวก B2B และ Combo)
-
-| การเคลียร์เส้น | เส้นโจมตีพื้นฐาน | รักษา/ต่อ B2B |
+| Line Clear | Base Attack | Keeps / Extends B2B |
 |---|---:|:---:|
-| **Single** | `0` | ❌ *(แตก B2B)* |
-| **Double** | `1` | ❌ *(แตก B2B)* |
-| **Triple** | `2` | ❌ *(แตก B2B)* |
-| **Quad / Tetris** | `4` | ✅ |
-| **T-Spin Mini Single (`TSMS`)** | `0` | ✅ |
-| **T-Spin Mini Double (`TSMD`)** | `1` | ✅ |
-| **T-Spin Single (`TSS`)** | `2` | ✅ |
-| **T-Spin Double (`TSD`)** | `4` | ✅ |
-| **T-Spin Triple (`TST`)** | `6` | ✅ |
-| **All Clear / Perfect Clear (`PC`)** | `5` *(ปรับจาก 10 เป็น 5 ใน Season 2)* | ✅ |
+| **Single** | `0` | No *(breaks B2B)* |
+| **Double** | `1` | No *(breaks B2B)* |
+| **Triple** | `2` | No *(breaks B2B)* |
+| **Quad / Tetris** | `4` | Yes |
+| **T-Spin Mini Single (`TSMS`)** | `0` | Yes |
+| **T-Spin Mini Double (`TSMD`)** | `1` | Yes |
+| **T-Spin Single (`TSS`)** | `2` | Yes |
+| **T-Spin Double (`TSD`)** | `4` | Yes |
+| **T-Spin Triple (`TST`)** | `6` | Yes |
+| **All-Spin Mini (`I, J, L, S, Z, O`)** | `max(0, cleared - 1)` | Yes |
+| **All Clear / Perfect Clear (`PC`)** | `+5` bonus *(reduced from 10 in Season 2)* | Yes |
 
-### Back-to-Back (B2B) & Surge Attacks (Season 2)
-- **B2B Bonus**: การเคลียร์ `Quad`, `T-Spin`, `All-Spin`, หรือ `PC` ต่อเนื่องบวกโบนัส **`+1`** (และไต่ระดับขั้น B2B)
-- **B2B Charging (`Surge`)**:
-  - สูตรสะสม: **`Surges Charged = max(0, B2B - 3)`** *(เริ่มชาร์จ Surge ตั้งแต่ `B2B >= 4` ขึ้นไป)*
-  - **การยิง Surge**: ทันทีที่ทำโซ่ B2B แตกด้วยการเคลียร์ธรรมดา (เช่น Single / Double / Triple) ดาเมจ Surge ที่สะสมไว้จะระเบิดส่งออกไปเป็น **3 ระลอกต่อกัน**
+### Back-to-Back (B2B) & Surge
 
-### Combo Table & Single Scaling
-- ค่าเพิ่มพื้นฐานตามลำดับ Combo (`Total Attack = Base Attack + Combo Value + B2B`):
-  - `Combo 0–1`: `+0`
-  - `Combo 2–3`: `+1`
-  - `Combo 4–5`: `+2`
-  - `Combo 6–7`: `+3`
-  - `Combo 8–9`: `+4`
-  - `Combo 10+`: `+5`
-- **Single-only Combo (4-Wide / ขุดขยะทีละเส้น)**: ขยายช้าแบบ logarithmic เพื่อลดความแรงของ Single ล้วน
-- **Combo + ท่าใหญ่ (Downstack Combo -> Spike)**: เมื่อต่อคอมโบแล้วปิดด้วย `Double` / `Triple` / `Quad` / `TSD` ตัวคูณคอมโบจะขยายพลังให้สูงขึ้นชัดเจน
+- **B2B Bonus (`b2bBonus`):** Starting from the second consecutive difficult clear (`newB2b > 1`, i.e., `b2bTier = newB2b - 1 >= 1`), adds **`+1`** to `Base Attack` before the combo multiplier.
+- **Surge Charging:**
+  - Once `b2bTier >= 4` (the 5th consecutive difficult clear, `newB2b >= 5`), Surge stores `newSurgeCharge = max(surgeCharge, b2bTier)` lines (starting at `4` lines at `b2bTier = 4`, `5` at `b2bTier = 5`, and so on).
+  - **Surge Release:** When the B2B chain breaks on a non-B2B clear (Single, Double, or Triple), the stored `surgeCharge` fires in up to **3 consecutive waves** (`splitSurgeWaves(totalLines, 3)`).
 
----
+### Combo Scaling (`sim_units/rules.js`)
 
-## 4. ระบบ Garbage, Defense & Top-Out
+Let `comboLevel = max(0, newCombo - 1)` (1st clear in a streak has `comboLevel = 0`):
 
-- **Canceling (หักล้างขยะ)**: ขยะจากคู่ต่อสู้จะรออยู่ในคิวก่อนเข้ากระดาน หากเราเคลียร์เส้นก่อนวางชิ้นที่ไม่เคลียร์เส้น เส้นที่เราทำจะหักล้างขยะในคิว 1:1 และส่วนเกินจะถูกยิงสวนกลับ
-- **Zero Passthrough**: TETR.IO ยกเลิก lag passthrough แล้ว การโจมตีพร้อมกันจะหักล้างกันอย่างยุติธรรม
-- **Garbage Cap**: ค่าเริ่มต้นเข้ากระดานสูงสุดไม่เกิน **`8` เส้น** ต่อการวาง 1 ชิ้นที่ไม่เคลียร์เส้น (ส่วนที่เหลือรอในคิวรอบถัดไป)
-- **Messiness**: อัตราการย้ายคอลัมน์ช่องว่างของแถวขยะ (ส่งผลต่อความยาก-ง่ายของการขุด `Auto-Downstack`)
-- **Top-Out & Clutch Clear**:
-  - แพ้เมื่อชิ้นที่เกิดใหม่/ขยะดันขึ้นไปทับจุดเกิด (`Block Out` / `Lock Out`)
-  - **Clutch Clear**: หากการวางชิ้นสุดท้ายที่ชนเพดานสามารถเคลียร์เส้นได้ในตาเดียวกัน ระบบจะยกโทษ Top-Out ให้รอดต่อ
+- **Zero-base clears (`baseAtk === 0`, e.g., Single or TSMS):**
+  - `attack = comboLevel > 0 ? floor(ln(1 + comboLevel * 1.25)) : 0` (logarithmic scaling to limit 4-wide single-only power).
+- **Non-zero clears (`baseAtk > 0`, e.g., Double, Triple, Quad, TSS, TSD, TST, TSMD):**
+  - `attack = floor((baseAtk + b2bBonus) * (1 + 0.25 * comboLevel))` (`+25%` per combo step).
+- **Perfect Clear:** Adds `+5` after the combo calculation.
 
----
+## 4. Garbage, Defense & Top-Out
 
-## 5. แนวทางออกแบบ AI จากกฎนี้
+- **Cancelling:** Incoming garbage waits in a queue before entering the board. Clearing lines on a piece cancels queued garbage `1:1`, and any excess attack is sent to the opponent.
+- **Zero Passthrough:** Simultaneous attacks cancel cleanly against each other.
+- **Garbage Cap:** By default, at most **`8` lines** of queued garbage enter the board per non-clearing piece placement; remaining lines stay in the queue for the next non-clearing piece.
+- **Messiness:** Controls how often the garbage hole column changes between rows.
+- **Top-Out & Clutch Clear:**
+  - A player tops out when a newly spawned piece or pushed garbage overlaps occupied cells (`Block Out` / `Lock Out`).
+  - **Clutch Clear:** If the final piece clears at least one line on placement, the top-out check is forgiven and play continues.
 
-1. **VS / เอาตัวรอด (`hybrid`)**: ใช้ `TSD (4) + Quad (4)` เลี้ยง B2B, ใช้ **Donate TSD** ข้ามบ่อโดยไม่ทิ้งหลุมระยะยาว และตัดเข้า **Auto-Downstack Combo -> Spike** ทันทีเมื่อมีหลุมขยะหรือกองสูง (`cancel` ขยะไว)
-2. **B2B Surge (แผนพัฒนาใน [ROADMAP.md](ROADMAP.md))**: เลี้ยง `B2B >= 4` ด้วย Quad + TSD + Mini/All-Spin เพื่อชาร์จ Surge แล้วค่อยปล่อยตอนขุดขยะหรือจังหวะปิดเกม
-3. **ฟิสิกส์ใน Simulator ([sim.js](sim.js))**: ต้องอิง `Math.ceil(piece.y)`, `SDF = 6` / `41`, `locking 1..30` และ `15` resets เพื่อจับบั๊ก `softDropTowardY` / `tspin` ได้เหมือนเกมจริงก่อนทดสอบสดตาม [AGENTS.md](AGENTS.md)
+## 5. AI Design Guidelines
+
+1. **VS / Survival (`hybrid`):** Maintain B2B with `TSD (4)` and `Quad (4)`, use **Donate TSDs** over wells without leaving long-term holes, and switch into **Auto-Downstack Combo -> Spike** whenever garbage holes or stack height spike.
+2. **B2B Surge (`surge` / `zenith`):** Sustain `b2bTier >= 4` using Quads, TSDs, and All-Mini+ spins to charge Surge, then release on a clean downstack or finisher.
+3. **Offline Verification:** Verify `Math.ceil(piece.y)`, `SDF = 6` / `41`, `locking 1..30`, and `15` lock resets in [sim.js](sim.js) and `rust/sim-app` before live testing under [AGENTS.md](AGENTS.md).
