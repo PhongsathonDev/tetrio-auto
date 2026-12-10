@@ -361,6 +361,165 @@ function runRuleTests() {
     assert(Math.abs(qpExp.climbSpeed - 1.0) < 1e-6);
   });
 
+  test("All-Mini+ planner placements set tspin spec (not tuck=1) and never stall at gravity=0", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const vm = require("vm");
+    const e = new TetrioSimEngine({ seed: 1, gravity: 0 });
+    for (let c = 0; c < 10; c++) {
+      e.board[39][c] = "g";
+      if (c !== 4 && c !== 5) e.board[38][c] = "g";
+    }
+    e.board[37][7] = "g";
+    e.board[36][5] = "g";
+    e.board[36][6] = "g";
+    e.board[39][5] = 0;
+    const gameObj = e.asGameObject();
+    const win = {
+      __TA: { findGame: () => gameObj, getState: () => ({ controllable: true, playing: true }) },
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener() {},
+      performance: { now: () => 0 }
+    };
+    const doc = { body: null, addEventListener() {} };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      localStorage: win.localStorage,
+      performance: win.performance,
+      console,
+      Math,
+      Number,
+      String,
+      Array,
+      Map,
+      Set,
+      Object,
+      JSON,
+      Infinity,
+      setTimeout: () => 1,
+      clearTimeout() {}
+    });
+    const manifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "..", "manifest.json"), "utf8")
+    );
+    for (const rel of manifest.content_scripts[0].js) {
+      if (rel.endsWith("hook.js") || rel.endsWith("ui.js")) continue;
+      vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", rel), "utf8"), ctx);
+    }
+    const cands = win.__TA_BOT._internal.placements(
+      gameObj,
+      e.board,
+      "s",
+      0,
+      "quickplay",
+      true,
+      { allowTSpin: true, prevHoles: 1, prevStackHeight: 4 }
+    );
+    const mini = cands.find((c) => c.tspinLv === 1);
+    assert(mini, "Expected an All-Mini+ placement candidate");
+    assert.strictEqual(mini.tuck, null);
+    assert(mini.tspin && Number.isFinite(mini.tspin.entryX) && Number.isFinite(mini.tspin.entryY));
+  });
+
+  test("Stop/Start mid-game anchors basePieces/baseLines and clears pending inputs", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const vm = require("vm");
+    const e = new TetrioSimEngine({ seed: 42, scenario: "zen", gravity: 0 });
+    const gameObj = e.asGameObject();
+    let virtualNow = 0;
+    const timers = new Map();
+    let nextId = 1;
+    const win = {
+      __TA: {
+        findGame: () => gameObj,
+        getState: () => ({
+          controllable: true,
+          playing: e.playing,
+          solo: true,
+          socket: false,
+          pieces: e.stats.piecesplaced,
+          lines: e.stats.lines
+        })
+      },
+      localStorage: {
+        getItem: () => JSON.stringify({ mode: "human", humanStyle: "balanced", strategy: "clean", speedMs: 100 }),
+        setItem() {}
+      },
+      addEventListener() {},
+      performance: { now: () => virtualNow }
+    };
+    const doc = { body: null, addEventListener() {} };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      localStorage: win.localStorage,
+      performance: win.performance,
+      console,
+      Math,
+      Number,
+      String,
+      Array,
+      Map,
+      Set,
+      Object,
+      JSON,
+      Infinity,
+      setTimeout: (fn, delay = 0) => {
+        const id = nextId++;
+        timers.set(id, { at: virtualNow + Math.max(0, delay), fn });
+        return id;
+      },
+      clearTimeout: (id) => timers.delete(id)
+    });
+    const manifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "..", "manifest.json"), "utf8")
+    );
+    for (const rel of manifest.content_scripts[0].js) {
+      if (rel.endsWith("hook.js") || rel.endsWith("ui.js")) continue;
+      vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", rel), "utf8"), ctx);
+    }
+    const stepMs = (targetNow) => {
+      virtualNow = targetNow;
+      for (;;) {
+        let bestId = null;
+        let best = null;
+        for (const [id, t] of timers.entries()) {
+          if (t.at <= virtualNow && (!best || t.at < best.at)) {
+            bestId = id;
+            best = t;
+          }
+        }
+        if (!best) break;
+        timers.delete(bestId);
+        const saved = virtualNow;
+        virtualNow = best.at;
+        best.fn();
+        virtualNow = saved;
+      }
+      e.stepFrame(virtualNow);
+    };
+
+    win.__TA_BOT.start();
+    const frameMs = 1000 / 60;
+    while (e.stats.piecesplaced < 10 && virtualNow < 20000) {
+      stepMs(virtualNow + frameMs);
+    }
+    assert.strictEqual(e.stats.piecesplaced, 10);
+    win.__TA_BOT.stop();
+    const piecesAtStop = e.stats.piecesplaced;
+    const linesAtStop = e.stats.lines;
+    win.__TA_BOT.start();
+    stepMs(virtualNow + frameMs);
+    assert.strictEqual(win.__TA_BOT.bot.basePieces, piecesAtStop);
+    assert.strictEqual(win.__TA_BOT.bot.baseLines, linesAtStop);
+    while (e.stats.piecesplaced < 20 && virtualNow < 40000) {
+      stepMs(virtualNow + frameMs);
+    }
+    assert.strictEqual(e.stats.piecesplaced, 20);
+  });
+
   let failed = 0;
   for (const r of results) {
     if (r.pass) console.log(`  PASS  ${r.name}`);

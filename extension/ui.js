@@ -35,7 +35,8 @@
     const S = bot.game.gsm;
     if (!S || !S.stats) return "0.0";
     const secs = Math.max(0.5, (performance.now() - bot.firstAt) / 1000);
-    return (S.stats.piecesplaced / secs).toFixed(1);
+    const pcs = Math.max(0, S.stats.piecesplaced - (bot.basePieces || 0));
+    return (pcs / secs).toFixed(1);
   }
 
   function fmtLpm() {
@@ -43,7 +44,8 @@
     const S = bot.game.gsm;
     if (!S || !S.stats) return "0.0";
     const mins = Math.max(1 / 120, (performance.now() - bot.firstAt) / 60000);
-    return (S.stats.lines / mins).toFixed(1);
+    const lns = Math.max(0, S.stats.lines - (bot.baseLines || 0));
+    return (lns / mins).toFixed(1);
   }
 
   function fmtElapsed() {

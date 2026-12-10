@@ -555,9 +555,11 @@
     ) {
       for (let targetR = 0; targetR < 4; targetR++) {
         const target = rotCache[targetR];
+        if (!target) continue;
         for (const dir of [1, -1]) {
           const prevR = (targetR - dir + 4) % 4;
           const prev = rotCache[prevR];
+          if (!prev) continue;
           const kicks = getSrsKicks(prevR, targetR);
           const rotKey = dir === 1 ? "rotateCW" : "rotateCCW";
           const testAllMini = (sx, slideY, ex, ey, slideX) => {
@@ -573,7 +575,7 @@
                 !fits(board, target.cells, tx + 1, ty) &&
                 !fits(board, target.cells, tx, ty - 1)
               ) {
-                record(targetR, tx, ty, target.cells, 1, null, {
+                record(targetR, tx, ty, target.cells, null, {
                   entryX: sx,
                   entryY: slideY,
                   slideX,

@@ -107,6 +107,7 @@
         const hi = isMove ? 18 : 22;
         const lo = 10;
         lastKeyupMap.set(key, {
+          game,
           at: now,
           exactFrame,
           cooldownMs: bellRandom(lo, hi),
@@ -118,6 +119,7 @@
           : Math.min(58, Math.max(32, act * 0.48));
         const lo = Math.min(30, hi * 0.68);
         lastKeyupMap.set(key, {
+          game,
           at: now,
           exactFrame,
           cooldownMs: bellRandom(lo, hi),
@@ -151,7 +153,12 @@
         pendingKeyups.delete(key);
         continue;
       }
-      if (!forceAll) {
+      const staleGame =
+        !entry.game.gsm ||
+        !entry.game.gsm.playing ||
+        entry.game.gsm.pause ||
+        (bot.game && entry.game !== bot.game);
+      if (!forceAll && !staleGame) {
         if (now < entry.releaseAt) continue;
         if (
           entry.downExactFrame != null &&
@@ -183,7 +190,7 @@
     if (pendingKeyups.has(key)) return false;
     if ((key === "moveLeft" || key === "moveRight") && hasHeldMoveKey()) return false;
     const prevUp = lastKeyupMap.get(key);
-    if (!prevUp) return true;
+    if (!prevUp || (prevUp.game && prevUp.game !== game)) return true;
     if (now - prevUp.at < prevUp.cooldownMs) return false;
     if (prevUp.exactFrame != null && game && game.esm && typeof game.esm._frame === "number") {
       const curExact = game.esm._frame + peekSubframeTenth(game, now) / 10;
@@ -299,6 +306,8 @@
     b2b: 0,
     prevLines: 0,
     pieces: 0,
+    basePieces: 0,
+    baseLines: 0,
     firstAt: 0,
     estGravity: 0.02,
     lastY: null,
@@ -445,7 +454,14 @@
   function releaseMoveKey(forceAll = false) {
     if (!bot.moveHeldKey) return false;
     const now = performance.now();
-    if (!forceAll && bot.moveHeldGame && bot.moveHeldGame.esm) {
+    const staleGame =
+      bot.moveHeldGame &&
+      (!bot.moveHeldGame.gsm ||
+        bot.moveHeldGame.gsm.destroyed ||
+        !bot.moveHeldGame.gsm.playing ||
+        bot.moveHeldGame.gsm.pause ||
+        (bot.game && bot.moveHeldGame !== bot.game));
+    if (!forceAll && !staleGame && bot.moveHeldGame && bot.moveHeldGame.esm) {
       const fastMaster =
         bot.moveHeldGame.esm._type !== "socket" &&
         settings.humanStyle === "master" &&
@@ -634,6 +650,8 @@
       bot.status =
         inputType === "replay" ? "replay - not controllable" : "input not controllable";
       resetPieceState();
+      flushKeyups(now, true);
+      resetInputClock();
       return;
     }
 
@@ -652,6 +670,8 @@
     ) {
       bot.status = "spectating";
       resetPieceState();
+      flushKeyups(now, true);
+      resetInputClock();
       return;
     }
 
@@ -703,10 +723,13 @@
     const totalLines = S.stats ? S.stats.lines : 0;
     if (serial !== bot.serial) {
       if (bot.serial === -1 || serial < bot.serial) {
+        const isNewGame = bot.serial !== -1 && serial < bot.serial;
         finalizeSessionLog(now);
         bot.sessionLog = newSessionLog();
         bot.firstAt = now;
         bot.pieces = 0;
+        bot.basePieces = isNewGame ? 0 : serial;
+        bot.baseLines = isNewGame ? 0 : totalLines;
         bot.combo = 0;
         bot.b2b = 0;
         bot.prevLines = totalLines;
@@ -912,7 +935,7 @@
           !strictNet && (curLk > 0 || bot.estGravity >= 0.25) && now - bot.pending.at >= 35;
         if (!fastBlocked && now - bot.pending.at < ackTimeout) return;
         bot.pending = null;
-        if (bot.estGravity >= 0.25 || curLk > 0) {
+        if ((bot.estGravity >= 0.25 || curLk > 0) && bot.replanCount < 8) {
           releaseSoftDrop();
           releaseMoveKey(true);
           bot.plan = null;
@@ -995,7 +1018,7 @@
         ? 360
         : 260;
       if (now - bot.moveHeldMovedAt >= waitLimit) {
-        if (!releaseMoveKey(false)) return;
+        if (!releaseMoveKey(now - bot.moveHeldMovedAt >= waitLimit + 500)) return;
         if (bot.plan) bot.plan.useDas = false;
         bot.nextAt = now + (strictNet ? 36 : 24);
         return;
@@ -1068,14 +1091,20 @@
             : Math.floor(g * (preThinkMs / (1000 / 60)))
           : 0;
       let searchY = curY;
-      if (initDrop > 0) {
-        const cells = getPieceCells(game, piece.type, piece.r);
-        if (cells) {
-          let d = 0;
-          while (d < initDrop && fits(S.board, cells, piece.x, searchY + 1)) {
-            searchY++;
-            d++;
-          }
+      const curCells = getPieceCells(game, piece.type, piece.r);
+      if (initDrop > 0 && curCells) {
+        let d = 0;
+        while (d < initDrop && fits(S.board, curCells, piece.x, searchY + 1)) {
+          searchY++;
+          d++;
+        }
+      }
+      if (useBfs && curCells && !fits(S.board, curCells, piece.x, searchY)) {
+        const floorY = Math.max(0, Math.min(boardH - 1, Math.floor(piece.y || 0)));
+        if (fits(S.board, curCells, piece.x, floorY)) {
+          searchY = floorY;
+        } else if (searchY > 0 && fits(S.board, curCells, piece.x, searchY - 1)) {
+          searchY = searchY - 1;
         }
       }
 
@@ -1171,8 +1200,34 @@
           topCands = window.__TA_TELEMETRY_LAST.slice();
         }
       }
+      if (!best && gravityCtx) {
+        best = choosePlacement(
+          game,
+          S.board,
+          piece.type,
+          piece.r,
+          nextType,
+          settings.strategy,
+          settings.lookahead,
+          false,
+          isHuman && !bot.isReplan && curLk < 12,
+          styleCfg,
+          stackHeight,
+          visibleH,
+          { ...stateCtx, gravityCtx: null }
+        );
+      }
       if (!best) {
-        bot.status = "no placement";
+        if (send(game, ["hardDrop"], isHuman)) {
+          bot.lastKeyAt = now;
+          bot.dropped = true;
+          bot.droppedAt = now;
+          bot.pieces++;
+          bot.status = "no placement";
+          bot.nextAt = now + stepDelay(0.95);
+        } else {
+          bot.status = "no placement";
+        }
         return;
       }
 
@@ -1679,6 +1734,11 @@
 
     if (bot.plan.tspin) {
       const ts = bot.plan.tspin;
+      if (!Number.isFinite(ts.entryX) || !Number.isFinite(ts.entryY)) {
+        bot.plan = null;
+        bot.isReplan = true;
+        return;
+      }
       if (ts.phase === "entry") {
         if (piece.r !== ts.fromR) {
           rotateToward(ts.fromR, piece.x !== ts.entryX);
@@ -1780,6 +1840,11 @@
 
     if (bot.plan.tuck) {
       const tuck = bot.plan.tuck;
+      if (!Number.isFinite(tuck.entryX) || !Number.isFinite(tuck.slideY)) {
+        bot.plan = null;
+        bot.isReplan = true;
+        return;
+      }
       if (tuck.phase === "entry") {
         if (piece.x !== tuck.entryX) {
           moveTowardX(tuck.entryX, bot.plan.useDas);
@@ -1904,6 +1969,8 @@
     try {
       flushKeyups(performance.now());
       tick();
+      bot.lastError = null;
+      bot._logged = false;
     } catch (err) {
       bot.lastError = String(err && err.message ? err.message : err);
       bot.status = "error - see console";
@@ -1931,11 +1998,14 @@
     bot.on = true;
     bot.firstAt = 0;
     bot.pieces = 0;
+    bot.basePieces = 0;
+    bot.baseLines = 0;
     bot.serial = -1;
     bot.thoughtSerial = -1;
     bot.lastError = null;
     bot._logged = false;
     resetPieceState();
+    flushKeyups(performance.now(), true);
     resetInputClock();
     bot.status = state ? "ready" : "waiting for a game";
     if (typeof core.onUiUpdate === "function") core.onUiUpdate();

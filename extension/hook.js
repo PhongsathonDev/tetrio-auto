@@ -23,24 +23,6 @@
   const candidates = new Set();
   const nativeBind = Function.prototype.bind;
 
-  Function.prototype.bind = function (thisArg, ...rest) {
-    const bound = nativeBind.call(this, thisArg, ...rest);
-    try {
-      if (thisArg && (typeof thisArg === "object" || typeof thisArg === "function")) {
-        candidates.add(thisArg);
-        // Keep memory bounded on very long sessions.
-        if (candidates.size > 6000) {
-          const keep = Array.from(candidates).slice(-3000);
-          candidates.clear();
-          for (const value of keep) candidates.add(value);
-        }
-      }
-    } catch (e) {
-      /* never let bookkeeping break the page */
-    }
-    return bound;
-  };
-
   const isGame = (o) =>
     !!(o && o.gsm && o.gsm.board && o.bm && o.fm && o.esm && Array.isArray(o.esm._events));
 
@@ -50,17 +32,57 @@
   let cached = null;
   let lastScan = 0;
 
+  Function.prototype.bind = function (thisArg, ...rest) {
+    const bound = nativeBind.call(this, thisArg, ...rest);
+    try {
+      if (thisArg && (typeof thisArg === "object" || typeof thisArg === "function")) {
+        candidates.add(thisArg);
+        // Keep memory bounded on very long sessions while never evicting live game instances.
+        if (candidates.size > 6000) {
+          const all = Array.from(candidates);
+          const recent = all.slice(-3000);
+          candidates.clear();
+          for (const value of all) {
+            const game = isGame(value)
+              ? value
+              : value && value.self && isGame(value.self)
+              ? value.self
+              : null;
+            if (game && (game === cached || (game.gsm && !game.gsm.destroyed))) {
+              candidates.add(value);
+            }
+          }
+          for (const value of recent) candidates.add(value);
+        }
+      }
+    } catch (e) {
+      /* never let bookkeeping break the page */
+    }
+    return bound;
+  };
+
   function scan() {
     let best = null;
-    let bestLocal = null;
+    let bestAlive = null;
+    let bestPlaying = null;
+    let bestLocalAlive = null;
+    let bestLocalPlaying = null;
     for (const o of candidates) {
       const game = isGame(o) ? o : o && o.self && isGame(o.self) ? o.self : null;
       if (!game) continue;
       best = game;
-      if (isLocal(game)) bestLocal = game;
+      const alive = !(game.gsm && game.gsm.destroyed);
+      if (!alive) continue;
+      bestAlive = game;
+      const playing = !!(game.gsm && game.gsm.playing);
+      if (playing) bestPlaying = game;
+      if (isLocal(game)) {
+        bestLocalAlive = game;
+        if (playing) bestLocalPlaying = game;
+      }
     }
-    // Prefer the local player's game when several are alive at once.
-    return bestLocal || best;
+    // Prefer the live playing local player's game when several instances exist.
+    return bestLocalPlaying || bestLocalAlive || bestPlaying || bestAlive || best;
   }
 
   /**
