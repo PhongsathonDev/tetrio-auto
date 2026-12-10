@@ -678,6 +678,19 @@
       return (y * X_SPAN + xi) * R_SPAN + (r & 3);
     };
 
+    const trailingMoveRun = (p) => {
+      let run = 0;
+      let dirKey = "";
+      for (let i = p.length - 1; i >= 0; i--) {
+        const k = p[i];
+        if (k !== "moveLeft" && k !== "moveRight") break;
+        if (!dirKey) dirKey = k;
+        else if (k !== dirKey) break;
+        run++;
+      }
+      return run;
+    };
+
     const record = (r, x, y, tspinLv, path, rotCount, reversals) => {
       const cells = cellsRot[r];
       const cellKey = cells
@@ -687,7 +700,13 @@
       const key = tspinLv ? `${cellKey}|ts${tspinLv}` : cellKey;
       const prev = byCells.get(key);
       const steps = path.length;
-      if (!prev || steps < prev.steps) {
+      const trailRun = trailingMoveRun(path);
+      const betterPath =
+        !prev ||
+        steps < prev.steps ||
+        (steps === prev.steps &&
+          (rotCount < prev.rotCount || (rotCount === prev.rotCount && trailRun > prev.trailRun)));
+      if (betterPath) {
         const res =
           prev ||
           evalBoard(board, cells, x, y, strategy, {
@@ -701,19 +720,23 @@
             prevStackHeight: prevM.stackHeight,
             pendingGarbage
           });
-        const extraRotPen = tspinLv > 0 ? Math.max(0, rotCount - 2) * 0.4 : Math.max(0, rotCount - 1) * 1.1;
+        const extraRotPen = tspinLv >= 2 ? Math.max(0, rotCount - 2) * 0.4 : Math.max(0, rotCount - 1) * 1.1;
         const bfsPenalty = extraRotPen + reversals * 2.5 + steps * 0.18;
-        const adjScore = res.score - bfsPenalty;
+        const rawScore = prev ? prev.rawScore : res.score;
+        const adjScore = rawScore - bfsPenalty;
         byCells.set(key, {
           r,
           x,
           y,
           steps,
+          rotCount,
+          trailRun,
           tuck: null,
           tspin: null,
           tspinLv,
           holes: res.holes,
           linesCleared: res.linesCleared,
+          rawScore,
           score1: adjScore,
           score: adjScore,
           nextBoard: res.nextBoard,
@@ -733,6 +756,7 @@
         floorSteps: 0,
         lowestY: startY,
         lastRot: false,
+        prevWasRot: false,
         lastRotDir: 0,
         lastKicked: false,
         lastMoveDir: 0,
@@ -771,6 +795,7 @@
       if (allowFloorTSpin && cur.lastRot && ly === cur.y) {
         if (isT && tCenters[cur.r]) {
           tspinLv = checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90);
+          if (tspinLv === 1 && (cur.rotCount > 2 || cur.path.length > 4)) tspinLv = 0;
         } else if (!isT && pieceType !== "O" && cur.rotCount <= 2 && cur.path.length <= 4) {
           if (
             !fits(board, curCells, cur.x - 1, ly) &&
@@ -787,6 +812,69 @@
       const onFloorNow = !fits(board, curCells, cur.x, cur.y + 1);
       if (onFloorNow && cur.floorSteps >= maxFloorSteps) continue;
 
+      if (cur.rotCount < maxRots) {
+        for (let i = 0; i < rots.length; i++) {
+          const dr = rots[i][0];
+          const stepKey = rots[i][1];
+          const is90 = rots[i][2];
+          const nr = (cur.r + dr) & 3;
+          const nCells = cellsRot[nr];
+          const kicks = getPieceKicks(type, cur.r, nr);
+          let rx = 0;
+          let ry = 0;
+          let kickIdx = -1;
+          for (let k = 0; k < kicks.length; k++) {
+            const tx = cur.x + kicks[k][0];
+            const ty = cur.y + kicks[k][1];
+            if (fits(board, nCells, tx, ty)) {
+              rx = tx;
+              ry = ty;
+              kickIdx = k;
+              break;
+            }
+          }
+          if (kickIdx < 0) continue;
+          const didKick = kicks[kickIdx][0] !== 0 || kicks[kickIdx][1] !== 0;
+          if (cur.prevWasRot && !cur.lastKicked && !didKick) {
+            if ((cur.lastRotDir + dr) % 4 === 0) continue;
+            if (dr === 2 || cur.lastRotDir === 2) continue;
+            if (gctx.allow180 && cur.lastRotDir === dr) continue;
+          }
+          const ny = dropBy(board, nCells, rx, ry, fallStep);
+          const idx = stateIdx(rx, ny, nr);
+          if (idx < 0 || visited[idx]) continue;
+          const nextLowest = Math.max(cur.lowestY, ny);
+          const onFloorNext = !fits(board, nCells, rx, ny + 1);
+          const nextFloorSteps =
+            ny > cur.lowestY
+              ? 0
+              : onFloorNow || onFloorNext
+              ? cur.floorSteps + 1
+              : cur.floorSteps;
+          if (onFloorNext && nextFloorSteps > maxFloorSteps) continue;
+          visited[idx] = 1;
+          const nextPath = cur.path.slice();
+          nextPath.push(stepKey);
+          queue.push({
+            x: rx,
+            y: ny,
+            r: nr,
+            floorSteps: nextFloorSteps,
+            lowestY: nextLowest,
+            lastRot: ny === ry,
+            prevWasRot: true,
+            lastRotDir: dr,
+            lastKicked: didKick,
+            lastMoveDir: cur.lastMoveDir,
+            rotSinceMove: true,
+            reversals: cur.reversals,
+            rotCount: cur.rotCount + 1,
+            lastTest5_90: is90 && kickIdx === 4,
+            path: nextPath
+          });
+        }
+      }
+
       const moves = [
         [-1, "moveLeft"],
         [1, "moveRight"]
@@ -795,10 +883,11 @@
         const dx = moves[i][0];
         const stepKey = moves[i][1];
         const isReversal = cur.lastMoveDir !== 0 && dx === -cur.lastMoveDir;
+        if (isReversal && cur.reversals >= 1) continue;
         const nx = cur.x + dx;
+        // Skip open-sky direction reversals even after a rotation; reversals only help on-floor or under overhangs.
         if (
           isReversal &&
-          !cur.rotSinceMove &&
           !onFloorNow &&
           fits(board, curCells, nx, Math.max(0, cur.y - fallStep))
         ) {
@@ -827,6 +916,7 @@
           floorSteps: nextFloorSteps,
           lowestY: nextLowest,
           lastRot: false,
+          prevWasRot: false,
           lastRotDir: 0,
           lastKicked: false,
           lastMoveDir: dx,
@@ -834,64 +924,6 @@
           reversals: cur.reversals + (isReversal ? 1 : 0),
           rotCount: cur.rotCount,
           lastTest5_90: false,
-          path: nextPath
-        });
-      }
-
-      if (cur.rotCount >= maxRots) continue;
-
-      for (let i = 0; i < rots.length; i++) {
-        const dr = rots[i][0];
-        if (cur.lastRot && !cur.lastKicked && (cur.lastRotDir + dr) % 4 === 0) continue;
-        const stepKey = rots[i][1];
-        const is90 = rots[i][2];
-        const nr = (cur.r + dr) & 3;
-        const nCells = cellsRot[nr];
-        const kicks = getPieceKicks(type, cur.r, nr);
-        let rx = 0;
-        let ry = 0;
-        let kickIdx = -1;
-        for (let k = 0; k < kicks.length; k++) {
-          const tx = cur.x + kicks[k][0];
-          const ty = cur.y + kicks[k][1];
-          if (fits(board, nCells, tx, ty)) {
-            rx = tx;
-            ry = ty;
-            kickIdx = k;
-            break;
-          }
-        }
-        if (kickIdx < 0) continue;
-        const didKick = kicks[kickIdx][0] !== 0 || kicks[kickIdx][1] !== 0;
-        const ny = dropBy(board, nCells, rx, ry, fallStep);
-        const idx = stateIdx(rx, ny, nr);
-        if (idx < 0 || visited[idx]) continue;
-        const nextLowest = Math.max(cur.lowestY, ny);
-        const onFloorNext = !fits(board, nCells, rx, ny + 1);
-        const nextFloorSteps =
-          ny > cur.lowestY
-            ? 0
-            : onFloorNow || onFloorNext
-            ? cur.floorSteps + 1
-            : cur.floorSteps;
-        if (onFloorNext && nextFloorSteps > maxFloorSteps) continue;
-        visited[idx] = 1;
-        const nextPath = cur.path.slice();
-        nextPath.push(stepKey);
-        queue.push({
-          x: rx,
-          y: ny,
-          r: nr,
-          floorSteps: nextFloorSteps,
-          lowestY: nextLowest,
-          lastRot: ny === ry,
-          lastRotDir: dr,
-          lastKicked: didKick,
-          lastMoveDir: cur.lastMoveDir,
-          rotSinceMove: true,
-          reversals: cur.reversals,
-          rotCount: cur.rotCount + 1,
-          lastTest5_90: is90 && kickIdx === 4,
           path: nextPath
         });
       }

@@ -656,16 +656,34 @@ fn find_reachable_placements(
         floor_steps: i32,
         lowest_y: i32,
         last_rot: bool,
+        prev_was_rot: bool,
         last_rot_dir: usize,
         last_kicked: bool,
         last_move_dir: i32,
-        rot_since_move: bool,
         reversals: i32,
         rot_count: i32,
         last_test5_90: bool,
         path: Vec<PlanStep>,
     }
 
+    fn trailing_move_run(path: &[PlanStep]) -> usize {
+        let mut run = 0usize;
+        let mut dir_step: Option<PlanStep> = None;
+        for &k in path.iter().rev() {
+            if k != PlanStep::MoveLeft && k != PlanStep::MoveRight {
+                break;
+            }
+            match dir_step {
+                None => dir_step = Some(k),
+                Some(d) if d != k => break,
+                _ => {}
+            }
+            run += 1;
+        }
+        run
+    }
+
+    let mut path_meta: Vec<(i32, usize, f64)> = Vec::new();
     let mut visited = vec![false; total_states];
     let mut queue: VecDeque<Node> = VecDeque::with_capacity(256);
 
@@ -678,10 +696,10 @@ fn find_reachable_placements(
             floor_steps: 0,
             lowest_y: start_y,
             last_rot: false,
+            prev_was_rot: false,
             last_rot_dir: 0,
             last_kicked: false,
             last_move_dir: 0,
-            rot_since_move: false,
             reversals: 0,
             rot_count: 0,
             last_test5_90: false,
@@ -699,15 +717,30 @@ fn find_reachable_placements(
         let cells = &cells_rot[r];
         let key = pack_cells_key(x, y, cells, tspin_lv);
         let steps = path.len() as i32;
+        let trail_run = trailing_move_run(path);
+        let extra_rot_pen = if tspin_lv >= 2 {
+            ((rot_count - 2).max(0) as f64) * 0.4
+        } else {
+            ((rot_count - 1).max(0) as f64) * 1.1
+        };
+        let bfs_penalty = extra_rot_pen + (reversals as f64) * 2.5 + (steps as f64) * 0.18;
         if let Some(pos) = keys.iter().position(|&k| k == key) {
-            if steps < list[pos].steps {
+            let (prev_rot, prev_trail, raw_score) = path_meta[pos];
+            let better = steps < list[pos].steps
+                || (steps == list[pos].steps
+                    && (rot_count < prev_rot || (rot_count == prev_rot && trail_run > prev_trail)));
+            if better {
+                let adj_score = raw_score - bfs_penalty;
                 let c = &mut list[pos];
                 c.r = r;
                 c.x = x;
                 c.y = y;
                 c.steps = steps;
                 c.tspin_lv = tspin_lv;
+                c.score1 = adj_score;
+                c.score = adj_score;
                 c.path = Some(path.to_vec());
+                path_meta[pos] = (rot_count, trail_run, raw_score);
             }
         } else {
             let ctx = EvalCtx {
@@ -723,14 +756,9 @@ fn find_reachable_placements(
                 pending_garbage: cfg.pending_garbage,
             };
             let res = eval_board_inner(board, cells, x, y, &ctx);
-            let extra_rot_pen = if tspin_lv > 0 {
-                ((rot_count - 2).max(0) as f64) * 0.4
-            } else {
-                ((rot_count - 1).max(0) as f64) * 1.1
-            };
-            let bfs_penalty = extra_rot_pen + (reversals as f64) * 2.5 + (steps as f64) * 0.18;
             let adj_score = res.score - bfs_penalty;
             keys.push(key);
+            path_meta.push((rot_count, trail_run, res.score));
             list.push(PlacementCandidate {
                 r,
                 x,
@@ -754,9 +782,14 @@ fn find_reachable_placements(
         let ly = drop_by(board, cur_cells, cur.x, cur.y, h);
         let tspin_lv = if gctx.allow_floor_tspin && cur.last_rot && ly == cur.y {
             if is_t {
-                t_centers[cur.r].map_or(0, |tc| {
+                let lv = t_centers[cur.r].map_or(0, |tc| {
                     check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
-                })
+                });
+                if lv == 1 && (cur.rot_count > 2 || cur.path.len() > 4) {
+                    0
+                } else {
+                    lv
+                }
             } else if piece != Piece::O
                 && cur.rot_count <= 2
                 && cur.path.len() <= 4
@@ -789,14 +822,100 @@ fn find_reachable_placements(
             continue;
         }
 
+        // Rotations first so trailing horizontal runs stay DAS-eligible at equal step count.
+        if cur.rot_count < gctx.max_rots {
+            let rots: &[(usize, PlanStep, bool)] = if piece == Piece::O {
+                &[]
+            } else if gctx.allow_180 {
+                &[
+                    (1, PlanStep::RotateCW, true),
+                    (3, PlanStep::RotateCCW, true),
+                    (2, PlanStep::Rotate180, false),
+                ]
+            } else {
+                &[
+                    (1, PlanStep::RotateCW, true),
+                    (3, PlanStep::RotateCCW, true),
+                ]
+            };
+
+            for &(dr, step, is_90) in rots {
+                let nr = (cur.r + dr) % 4;
+                let n_cells = &cells_rot[nr];
+                let kicks = get_kick_table(piece, cur.r, nr);
+                let mut kicked: Option<(i32, i32, usize)> = None;
+                for (k, &(kx, ky)) in kicks.iter().enumerate() {
+                    let (tx, ty) = (cur.x + kx, cur.y + ky);
+                    if board.fits(n_cells, tx, ty) {
+                        kicked = Some((tx, ty, k));
+                        break;
+                    }
+                }
+                let Some((rx, ry, kick_idx)) = kicked else {
+                    continue;
+                };
+                let did_kick = kicks[kick_idx].0 != 0 || kicks[kick_idx].1 != 0;
+                if cur.prev_was_rot && !cur.last_kicked && !did_kick {
+                    if (cur.last_rot_dir + dr).is_multiple_of(4) {
+                        continue;
+                    }
+                    if dr == 2
+                        || cur.last_rot_dir == 2
+                        || (gctx.allow_180 && cur.last_rot_dir == dr)
+                    {
+                        continue;
+                    }
+                }
+                let ny = drop_by(board, n_cells, rx, ry, fall_step);
+                let Some(idx) = state_idx(rx, ny, nr) else {
+                    continue;
+                };
+                if visited[idx] {
+                    continue;
+                }
+                let next_lowest = cur.lowest_y.max(ny);
+                let on_floor_next = !board.fits(n_cells, rx, ny + 1);
+                let next_floor_steps = if ny > cur.lowest_y {
+                    0
+                } else if on_floor_now || on_floor_next {
+                    cur.floor_steps + 1
+                } else {
+                    cur.floor_steps
+                };
+                if on_floor_next && next_floor_steps > gctx.max_floor_steps {
+                    continue;
+                }
+                visited[idx] = true;
+                let mut next_path = cur.path.clone();
+                next_path.push(step);
+                queue.push_back(Node {
+                    x: rx,
+                    y: ny,
+                    r: nr,
+                    floor_steps: next_floor_steps,
+                    lowest_y: next_lowest,
+                    last_rot: ny == ry,
+                    prev_was_rot: true,
+                    last_rot_dir: dr,
+                    last_kicked: did_kick,
+                    last_move_dir: cur.last_move_dir,
+                    reversals: cur.reversals,
+                    rot_count: cur.rot_count + 1,
+                    last_test5_90: is_90 && kick_idx == 4,
+                    path: next_path,
+                });
+            }
+        }
+
         // Horizontal moves
         for (dx, step) in [(-1, PlanStep::MoveLeft), (1, PlanStep::MoveRight)] {
             let is_reversal = cur.last_move_dir != 0 && dx == -cur.last_move_dir;
+            if is_reversal && cur.reversals >= 1 {
+                continue;
+            }
             let nx = cur.x + dx;
-            if is_reversal
-                && !cur.rot_since_move
-                && !on_floor_now
-                && board.fits(cur_cells, nx, (cur.y - fall_step).max(0))
+            // Skip open-sky direction reversals even after rotation; reversals only help on-floor or under overhangs.
+            if is_reversal && !on_floor_now && board.fits(cur_cells, nx, (cur.y - fall_step).max(0))
             {
                 continue;
             }
@@ -832,92 +951,13 @@ fn find_reachable_placements(
                 floor_steps: next_floor_steps,
                 lowest_y: next_lowest,
                 last_rot: false,
+                prev_was_rot: false,
                 last_rot_dir: 0,
                 last_kicked: false,
                 last_move_dir: dx,
-                rot_since_move: false,
                 reversals: cur.reversals + i32::from(is_reversal),
                 rot_count: cur.rot_count,
                 last_test5_90: false,
-                path: next_path,
-            });
-        }
-
-        if cur.rot_count >= gctx.max_rots {
-            continue;
-        }
-
-        // Rotations (CW, CCW, optional 180)
-        let rots: &[(usize, PlanStep, bool)] = if piece == Piece::O {
-            &[]
-        } else if gctx.allow_180 {
-            &[
-                (1, PlanStep::RotateCW, true),
-                (3, PlanStep::RotateCCW, true),
-                (2, PlanStep::Rotate180, false),
-            ]
-        } else {
-            &[
-                (1, PlanStep::RotateCW, true),
-                (3, PlanStep::RotateCCW, true),
-            ]
-        };
-
-        for &(dr, step, is_90) in rots {
-            if cur.last_rot && !cur.last_kicked && (cur.last_rot_dir + dr).is_multiple_of(4) {
-                continue;
-            }
-            let nr = (cur.r + dr) % 4;
-            let n_cells = &cells_rot[nr];
-            let kicks = get_kick_table(piece, cur.r, nr);
-            let mut kicked: Option<(i32, i32, usize)> = None;
-            for (k, &(kx, ky)) in kicks.iter().enumerate() {
-                let (tx, ty) = (cur.x + kx, cur.y + ky);
-                if board.fits(n_cells, tx, ty) {
-                    kicked = Some((tx, ty, k));
-                    break;
-                }
-            }
-            let Some((rx, ry, kick_idx)) = kicked else {
-                continue;
-            };
-            let did_kick = kicks[kick_idx].0 != 0 || kicks[kick_idx].1 != 0;
-            let ny = drop_by(board, n_cells, rx, ry, fall_step);
-            let Some(idx) = state_idx(rx, ny, nr) else {
-                continue;
-            };
-            if visited[idx] {
-                continue;
-            }
-            let next_lowest = cur.lowest_y.max(ny);
-            let on_floor_next = !board.fits(n_cells, rx, ny + 1);
-            let next_floor_steps = if ny > cur.lowest_y {
-                0
-            } else if on_floor_now || on_floor_next {
-                cur.floor_steps + 1
-            } else {
-                cur.floor_steps
-            };
-            if on_floor_next && next_floor_steps > gctx.max_floor_steps {
-                continue;
-            }
-            visited[idx] = true;
-            let mut next_path = cur.path.clone();
-            next_path.push(step);
-            queue.push_back(Node {
-                x: rx,
-                y: ny,
-                r: nr,
-                floor_steps: next_floor_steps,
-                lowest_y: next_lowest,
-                last_rot: ny == ry,
-                last_rot_dir: dr,
-                last_kicked: did_kick,
-                last_move_dir: cur.last_move_dir,
-                rot_since_move: true,
-                reversals: cur.reversals,
-                rot_count: cur.rot_count + 1,
-                last_test5_90: is_90 && kick_idx == 4,
                 path: next_path,
             });
         }

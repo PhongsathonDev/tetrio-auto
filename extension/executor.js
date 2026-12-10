@@ -138,13 +138,13 @@
       return { ms: bellRandom(16, 26), minFrames: 1.2 };
     }
     if (key === "moveLeft" || key === "moveRight") {
-      const hi = Math.min(84, Math.max(54, act * 0.72));
-      const lo = Math.min(46, hi * 0.68);
-      return { ms: bellRandom(lo, hi), minFrames: 2.0 };
+      const hi = Math.min(48, Math.max(36, act * 0.5));
+      const lo = Math.min(34, hi * 0.72);
+      return { ms: bellRandom(lo, hi), minFrames: 1.8, maxFrames: 3.0 };
     }
     const hi = Math.min(112, Math.max(60, act * 0.95));
     const lo = Math.min(54, hi * 0.60);
-    return { ms: bellRandom(lo, hi), minFrames: 2.5 };
+    return { ms: bellRandom(lo, hi), minFrames: 2.5, maxFrames: 0 };
   }
 
   function flushKeyups(now, forceAll = false) {
@@ -159,18 +159,27 @@
         entry.game.gsm.pause ||
         (bot.game && entry.game !== bot.game);
       if (!forceAll && !staleGame) {
-        if (now < entry.releaseAt) continue;
-        if (
+        const hasExact =
           entry.downExactFrame != null &&
           entry.game.esm &&
-          typeof entry.game.esm._frame === "number"
-        ) {
-          const curExact = entry.game.esm._frame + peekSubframeTenth(entry.game, now) / 10;
-          if (curExact >= entry.downExactFrame && curExact - entry.downExactFrame < entry.minFrames) {
+          typeof entry.game.esm._frame === "number";
+        const curExact = hasExact
+          ? entry.game.esm._frame + peekSubframeTenth(entry.game, now) / 10
+          : null;
+        const hitMaxFrames =
+          hasExact &&
+          entry.maxFrames > 0 &&
+          curExact >= entry.downExactFrame &&
+          curExact - entry.downExactFrame >= entry.maxFrames;
+        if (!hitMaxFrames) {
+          if (now < entry.releaseAt) continue;
+          if (hasExact) {
+            if (curExact >= entry.downExactFrame && curExact - entry.downExactFrame < entry.minFrames) {
+              continue;
+            }
+          } else if (now - entry.downAt < entry.minFrames * (1000 / 60)) {
             continue;
           }
-        } else if (now - entry.downAt < entry.minFrames * (1000 / 60)) {
-          continue;
         }
       }
       try {
@@ -215,7 +224,8 @@
         releaseAt: now + dwell.ms,
         downAt: now,
         downExactFrame: downInfo.exactFrame,
-        minFrames: dwell.minFrames
+        minFrames: dwell.minFrames,
+        maxFrames: dwell.maxFrames || 0
       });
       bot.lastKeyAt = now;
       return true;
@@ -255,7 +265,8 @@
             releaseAt: now + dwell.ms,
             downAt: now,
             downExactFrame: curFrame !== null ? curFrame + tenth / 10 : null,
-            minFrames: dwell.minFrames
+            minFrames: dwell.minFrames,
+            maxFrames: dwell.maxFrames || 0
           });
         }
       }
@@ -499,6 +510,24 @@
     bot.moveHeldReleaseAt = 0;
     bot.lastKeyAt = now;
     if (bot.sessionLog) bot.sessionLog.dasCount++;
+    return true;
+  }
+
+  function tryHardDrop(game, now, isHuman, nextWait, statusText = "playing", curLk = 0) {
+    releaseSoftDrop();
+    releaseMoveKey(false);
+    flushKeyups(now, false);
+    // Do not hardDrop while a horizontal key is still held down, or DAS can bleed across spawn.
+    if (isHuman && hasHeldMoveKey() && curLk < 28) {
+      return false;
+    }
+    if (!send(game, ["hardDrop"], isHuman)) return false;
+    bot.lastKeyAt = now;
+    bot.dropped = true;
+    bot.droppedAt = now;
+    bot.pieces++;
+    bot.status = statusText;
+    bot.nextAt = now + nextWait;
     return true;
   }
 
@@ -938,7 +967,8 @@
         bot.pending = null;
         if ((bot.estGravity >= 0.25 || curLk > 0) && bot.replanCount < 4 && curLk < 24) {
           releaseSoftDrop();
-          releaseMoveKey(true);
+          releaseMoveKey(false);
+          flushKeyups(now, false);
           bot.plan = null;
           bot.isReplan = true;
           bot.replanCount++;
@@ -950,18 +980,10 @@
           bot.plan.preMoves = 0;
         }
         if (bot.stuck > 3 || bot.replanCount >= 4 || curLk >= 24) {
-          releaseSoftDrop();
-          releaseMoveKey(true);
-          if (!send(game, ["hardDrop"], isHuman)) return;
-          bot.lastKeyAt = now;
-          bot.dropped = true;
-          bot.droppedAt = now;
-          bot.pieces++;
-          bot.status = "dropped (stuck)";
+          if (!tryHardDrop(game, now, isHuman, stepDelay(), "dropped (stuck)", curLk)) return;
           if (typeof window !== "undefined" && window.__TA_TELEMETRY && bot._lastPlanTrace) {
             bot._lastPlanTrace.stuckDrop = true;
           }
-          bot.nextAt = now + stepDelay();
           return;
         }
       } else {
@@ -1224,14 +1246,7 @@
         );
       }
       if (!best) {
-        if (send(game, ["hardDrop"], isHuman)) {
-          bot.lastKeyAt = now;
-          bot.dropped = true;
-          bot.droppedAt = now;
-          bot.pieces++;
-          bot.status = "no placement";
-          bot.nextAt = now + stepDelay(0.95);
-        } else {
+        if (!tryHardDrop(game, now, isHuman, stepDelay(0.95), "no placement", curLk)) {
           bot.status = "no placement";
         }
         return;
@@ -1422,6 +1437,7 @@
         r: best.r,
         x: best.x,
         type: piece.type,
+        tspinLv: best.tspinLv || 0,
         serial,
         preMoves: canPreMove ? 1 : 0,
         overshootX,
@@ -1507,17 +1523,12 @@
             : 0;
         if (!canApplyStep(game, S.board, piece.type, piece.r, piece.x, curY, stepKey)) {
           if (bot.replanCount >= 4 || curLk >= 24 || lockResetsUsed >= 10) {
-            releaseSoftDrop();
-            releaseMoveKey(true);
-            if (!send(game, ["hardDrop"], isHuman)) return;
-            bot.lastKeyAt = now;
-            bot.dropped = true;
-            bot.droppedAt = now;
-            bot.pieces++;
-            bot.status = "playing";
-            bot.nextAt = now + stepDelay(0.95);
+            tryHardDrop(game, now, isHuman, stepDelay(0.95), "playing", curLk);
             return;
           }
+          releaseSoftDrop();
+          releaseMoveKey(false);
+          flushKeyups(now, false);
           bot.plan = null;
           bot.isReplan = true;
           bot.replanCount++;
@@ -1615,17 +1626,12 @@
       }
       if (piece.x !== bot.plan.x || piece.r !== bot.plan.r) {
         if (bot.replanCount >= 4 || curLk >= 24) {
-          releaseSoftDrop();
-          releaseMoveKey(true);
-          if (!send(game, ["hardDrop"], isHuman)) return;
-          bot.lastKeyAt = now;
-          bot.dropped = true;
-          bot.droppedAt = now;
-          bot.pieces++;
-          bot.status = "playing";
-          bot.nextAt = now + stepDelay(0.95);
+          tryHardDrop(game, now, isHuman, stepDelay(0.95), "playing", curLk);
           return;
         }
+        releaseSoftDrop();
+        releaseMoveKey(false);
+        flushKeyups(now, false);
         bot.plan = null;
         bot.isReplan = true;
         bot.replanCount++;
@@ -1979,13 +1985,7 @@
       }
     }
 
-    if (!send(game, ["hardDrop"], isHuman)) return;
-    bot.lastKeyAt = now;
-    bot.dropped = true;
-    bot.droppedAt = now;
-    bot.pieces++;
-    bot.status = "playing";
-    bot.nextAt = now + stepDelay(0.95);
+    tryHardDrop(game, now, isHuman, stepDelay(0.95), "playing", curLk);
   }
 
   function loop() {

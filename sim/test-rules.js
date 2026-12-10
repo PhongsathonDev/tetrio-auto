@@ -547,6 +547,137 @@ function runRuleTests() {
     assert.strictEqual(spins.length, 0, `Unexpected spin loops: ${JSON.stringify(spins.map((s) => s.keys))}`);
   });
 
+  test("findReachablePlacements orders rotate-before-DAS and blocks open-sky L-R-L zigzags", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const vm = require("vm");
+    const e = new TetrioSimEngine({ seed: 1002, gravity: 0.3, maxPieces: 5 });
+    const gameObj = e.asGameObject();
+    const win = {
+      __TA: {
+        findGame: () => gameObj,
+        getState: () => ({
+          controllable: true,
+          playing: e.playing,
+          solo: true,
+          socket: false,
+          pieces: e.stats.piecesplaced,
+          lines: e.stats.lines
+        })
+      },
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener() {},
+      performance: { now: () => 0 }
+    };
+    const doc = { body: null, addEventListener() {} };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      performance: win.performance,
+      localStorage: win.localStorage,
+      console,
+      Math,
+      Number,
+      String,
+      Array,
+      Uint8Array,
+      Map,
+      Set,
+      Object,
+      JSON,
+      Infinity,
+      setTimeout: () => 1,
+      clearTimeout() {}
+    });
+    const manifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "..", "manifest.json"), "utf8")
+    );
+    for (const rel of manifest.content_scripts[0].js) {
+      if (rel.endsWith("hook.js") || rel.endsWith("ui.js") || rel.endsWith("executor.js")) continue;
+      vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", rel), "utf8"), ctx);
+    }
+    const candsJ = win.__TA_CORE.planner.findReachablePlacements(
+      gameObj,
+      e.board,
+      "j",
+      "quickplay",
+      { combo: 0, b2b: 0, prevHoles: 0, prevStackHeight: 0 },
+      { curX: 4, curY: 18, curR: 0, fallPerStep: 1, allow180: true, maxFloorSteps: 8, maxPathLen: 16 }
+    );
+    const wallJ = candsJ.find((c) => c.x === 9 && c.r === 3);
+    assert(wallJ && Array.isArray(wallJ.path), "Expected J wall placement (x=9, r=3)");
+    assert.strictEqual(
+      wallJ.path[0],
+      "rotateCCW",
+      `Expected rotateCCW first for DAS wall path, got ${JSON.stringify(wallJ.path)}`
+    );
+    assert(
+      wallJ.path.slice(1).every((k) => k === "moveRight"),
+      `Expected trailing moveRight steps after rotateCCW, got ${JSON.stringify(wallJ.path)}`
+    );
+
+    const candsT = win.__TA_CORE.planner.findReachablePlacements(
+      gameObj,
+      e.board,
+      "t",
+      "quickplay",
+      { combo: 0, b2b: 0, prevHoles: 0, prevStackHeight: 0 },
+      { curX: 4, curY: 18, curR: 0, fallPerStep: 1, allow180: true, maxFloorSteps: 8, maxPathLen: 16 }
+    );
+    for (const c of candsT) {
+      const dirs = c.path.filter((k) => k === "moveLeft" || k === "moveRight");
+      let revs = 0;
+      for (let i = 1; i < dirs.length; i++) if (dirs[i] !== dirs[i - 1]) revs++;
+      assert.strictEqual(revs, 0, `Open-sky board should have 0 L/R reversals, got ${JSON.stringify(c.path)}`);
+      for (let i = 1; i < c.path.length; i++) {
+        const a = c.path[i - 1];
+        const b = c.path[i];
+        const twoRots =
+          (a === "rotateCW" || a === "rotateCCW" || a === "rotate180") &&
+          (b === "rotateCW" || b === "rotateCCW" || b === "rotate180");
+        assert(!twoRots, `Open-sky board should not chain 2 rotations with 180 enabled: ${JSON.stringify(c.path)}`);
+      }
+    }
+  });
+
+  test("hardDrop waits for pending horizontal keyup instead of bleeding move into next piece", () => {
+    const e = new TetrioSimEngine({ seed: 1003, gravity: 0.25, maxPieces: 15, recordTelemetry: true });
+    const pushedEvents = [];
+    const origPushInput = e.pushInput.bind(e);
+    e.pushInput = (down, key, subframe) => {
+      pushedEvents.push({ frame: e.frame, down, key, serial: e.stats.piecesplaced });
+      return origPushInput(down, key, subframe);
+    };
+    const sb = createSandbox(e, {
+      mode: "human",
+      style: "pro",
+      strategy: "quickplay",
+      speedMs: 80,
+      lookahead: true,
+      tucks: true
+    });
+    let virtualNow = 0;
+    const frameMs = 1000 / 60;
+    while (e.playing && virtualNow < 20000) {
+      virtualNow += frameMs;
+      sb.step(virtualNow);
+    }
+    const downMoves = new Set();
+    for (const ev of pushedEvents) {
+      if (ev.key === "moveLeft" || ev.key === "moveRight") {
+        if (ev.down) downMoves.add(ev.key);
+        else downMoves.delete(ev.key);
+      }
+      if (ev.key === "hardDrop" && ev.down) {
+        assert.strictEqual(
+          downMoves.size,
+          0,
+          `hardDrop on piece ${ev.serial} fired while horizontal key(s) still held: ${[...downMoves].join(",")}`
+        );
+      }
+    }
+  });
+
   let failed = 0;
   for (const r of results) {
     if (r.pass) console.log(`  PASS  ${r.name}`);
