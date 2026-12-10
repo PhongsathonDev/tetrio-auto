@@ -520,6 +520,33 @@ function runRuleTests() {
     assert.strictEqual(e.stats.piecesplaced, 20);
   });
 
+  test("High-gravity BFS avoids mid-air L/R oscillations and always hard-drops cleanly", () => {
+    const e = new TetrioSimEngine({ seed: 1000, gravity: 0.5, maxPieces: 40, recordTelemetry: true });
+    const sb = createSandbox(e, {
+      mode: "human",
+      style: "balanced",
+      strategy: "hybrid",
+      speedMs: 110,
+      lookahead: true,
+      tucks: true
+    });
+    let virtualNow = 0;
+    const frameMs = 1000 / 60;
+    while (e.playing && virtualNow < 60000) {
+      virtualNow += frameMs;
+      sb.step(virtualNow);
+    }
+    const res = sb.summarize(virtualNow, 60000);
+    assert.strictEqual(res.pieces, 40);
+    assert.strictEqual(res.stuckDrops, 0);
+    const noHd = res.telemetry.filter((t) => !t.keys.includes("hd"));
+    assert.strictEqual(noHd.length, 0, `Expected every piece to hardDrop, got ${noHd.length} without hd`);
+    const spins = res.telemetry.filter(
+      (t) => t.keys.filter((k) => k === "cw" || k === "ccw" || k === "r180").length >= 3
+    );
+    assert.strictEqual(spins.length, 0, `Unexpected spin loops: ${JSON.stringify(spins.map((s) => s.keys))}`);
+  });
+
   let failed = 0;
   for (const r of results) {
     if (r.pass) console.log(`  PASS  ${r.name}`);

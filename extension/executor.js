@@ -918,8 +918,7 @@
       !bot.pending &&
       !hasHeldMoveKey() &&
       bot.plan &&
-      (piece.x !== bot.plan.x || piece.r !== bot.plan.r) &&
-      (!isHuman || now - bot.lastKeyAt >= 36);
+      (!isHuman || now - bot.lastKeyAt >= (piece.x === bot.plan.x && piece.r === bot.plan.r ? 28 : 36));
 
     if (now < bot.nextAt && !earlyLockWakeup) return;
 
@@ -931,11 +930,13 @@
           ? piece.x !== bot.pending.fromX
           : piece.r !== bot.pending.fromR;
       if (!done) {
+        const fastBlockedMs = strictNet ? 160 : isHuman ? Math.max(48, Math.min(85, act * 0.6)) : 35;
         const fastBlocked =
-          !strictNet && (curLk > 0 || bot.estGravity >= 0.25) && now - bot.pending.at >= 35;
+          (curLk > 0 || (!strictNet && bot.estGravity >= 0.25)) &&
+          now - bot.pending.at >= fastBlockedMs;
         if (!fastBlocked && now - bot.pending.at < ackTimeout) return;
         bot.pending = null;
-        if ((bot.estGravity >= 0.25 || curLk > 0) && bot.replanCount < 8) {
+        if ((bot.estGravity >= 0.25 || curLk > 0) && bot.replanCount < 4 && curLk < 24) {
           releaseSoftDrop();
           releaseMoveKey(true);
           bot.plan = null;
@@ -948,13 +949,14 @@
         if (bot.plan && bot.plan.preMoves > 0) {
           bot.plan.preMoves = 0;
         }
-        if (bot.stuck > 3) {
+        if (bot.stuck > 3 || bot.replanCount >= 4 || curLk >= 24) {
           releaseSoftDrop();
           releaseMoveKey(true);
           if (!send(game, ["hardDrop"], isHuman)) return;
           bot.lastKeyAt = now;
           bot.dropped = true;
           bot.droppedAt = now;
+          bot.pieces++;
           bot.status = "dropped (stuck)";
           if (typeof window !== "undefined" && window.__TA_TELEMETRY && bot._lastPlanTrace) {
             bot._lastPlanTrace.stuckDrop = true;
@@ -1014,11 +1016,15 @@
         ? strictNet
           ? 200
           : 120
+        : curLk > 0
+        ? strictNet
+          ? 160
+          : 110
         : strictNet
         ? 360
         : 260;
-      if (now - bot.moveHeldMovedAt >= waitLimit) {
-        if (!releaseMoveKey(now - bot.moveHeldMovedAt >= waitLimit + 500)) return;
+      if (now - bot.moveHeldMovedAt >= waitLimit || (!bot.moveHeldMoved && curLk >= 16)) {
+        if (!releaseMoveKey(curLk >= 16 || now - bot.moveHeldMovedAt >= waitLimit + 500)) return;
         if (bot.plan) bot.plan.useDas = false;
         bot.nextAt = now + (strictNet ? 36 : 24);
         return;
@@ -1047,7 +1053,7 @@
       const availFrames =
         curLk > 0 ? Math.max(0, 30 - curLk) : g > 0.05 ? clearance / g + 18 : 999;
       const urgent = availFrames < 55 || curLk > 0 || g >= 0.25;
-      const pressureUrgent = urgent || pendingGarbage >= 4 || stackHeight >= 13;
+      const pressureUrgent = urgent || g >= 0.12 || availFrames < 85 || pendingGarbage >= 4 || stackHeight >= 13;
       const useBfs = bot.isReplan || curLk > 0 || clearance <= 6 || g >= 0.25;
 
       const stepMs = isHuman ? act * 0.85 : act;
@@ -1061,19 +1067,17 @@
         const holdDiscount = bot.holdUsed === serial ? 0.65 : 1;
         let think =
           act * bellRandom(styleCfg.thinkMin, styleCfg.thinkMax) * heightFactor * holdDiscount;
-        const pauseProb = pressureUrgent
-          ? styleCfg.pauseChance * (1 - skill) * (urgent ? 0.2 : 0.35)
-          : styleCfg.pauseChance;
+        const pauseProb = pressureUrgent ? 0 : styleCfg.pauseChance;
         if (Math.random() < pauseProb) {
-          const pauseScale =
-            Math.min(1.4, Math.max(0.35, act / 55)) * (pressureUrgent ? 0.45 : 1);
+          const pauseScale = Math.min(1.4, Math.max(0.35, act / 55));
           think += bellRandom(styleCfg.pauseMin, styleCfg.pauseMax) * pauseScale;
         }
         if (urgent) {
           const factor = Math.max(0, Math.min(1, (availFrames - 22) / 33));
           think *= factor;
         } else if (pressureUrgent) {
-          think *= pendingGarbage >= 6 || stackHeight >= 14 ? 0.62 : 0.78;
+          const availScale = availFrames < 85 ? Math.max(0.25, (availFrames - 20) / 65) : 1;
+          think *= Math.min(availScale, pendingGarbage >= 6 || stackHeight >= 14 ? 0.62 : 0.78);
         }
         const baseFloor = strictNet
           ? 34
@@ -1117,10 +1121,12 @@
       const allow180 = !!(S.setoptions && S.setoptions.allow180);
       const maxFlBase = Math.max(2, Math.min(14 - lockResetsUsed, Math.round(3 + 9 * skill)));
       const maxPlBase = Math.round(5 + 13 * skill);
-      const maxFl = bot.replanCount >= 3 ? Math.min(maxFlBase, 3) : maxFlBase;
-      const maxPl = bot.replanCount >= 3 ? Math.min(maxPlBase, 6) : maxPlBase;
-      const maxRots = bot.replanCount >= 3 ? 2 : 3;
-      const allowFloorTSpin = skill >= 0.45 && bot.replanCount < 3;
+      const tightLock = curLk >= 22 || bot.replanCount >= 3 || lockResetsUsed >= 10;
+      const midLock = curLk >= 14 || bot.replanCount >= 2;
+      const maxFl = tightLock ? Math.min(maxFlBase, 2) : midLock ? Math.min(maxFlBase, 3) : maxFlBase;
+      const maxPl = tightLock ? Math.min(maxPlBase, 3) : midLock ? Math.min(maxPlBase, 5) : maxPlBase;
+      const maxRots = tightLock ? 1 : midLock ? 2 : 3;
+      const allowFloorTSpin = skill >= 0.45 && !midLock;
       const gravityCtx = useBfs
         ? {
             curX: piece.x,
@@ -1436,7 +1442,8 @@
             }
           : null,
         preDropPaused:
-          (pressureUrgent && skill >= 0.55) ||
+          pressureUrgent ||
+          curLk > 0 ||
           (!strictNet && settings.humanStyle === "master" && act <= 12),
         use180: use180Plan,
         useDas,
@@ -1492,7 +1499,25 @@
         const stepKey = path[bot.plan.pathIdx];
         const boardH = S.board ? S.board.length : 40;
         const curY = Math.max(0, Math.min(boardH - 1, Math.ceil(piece.y || 0)));
+        const lockResetsUsed =
+          typeof piece.lockResets === "number"
+            ? piece.lockResets
+            : typeof piece.lockresets === "number"
+            ? piece.lockresets
+            : 0;
         if (!canApplyStep(game, S.board, piece.type, piece.r, piece.x, curY, stepKey)) {
+          if (bot.replanCount >= 4 || curLk >= 24 || lockResetsUsed >= 10) {
+            releaseSoftDrop();
+            releaseMoveKey(true);
+            if (!send(game, ["hardDrop"], isHuman)) return;
+            bot.lastKeyAt = now;
+            bot.dropped = true;
+            bot.droppedAt = now;
+            bot.pieces++;
+            bot.status = "playing";
+            bot.nextAt = now + stepDelay(0.95);
+            return;
+          }
           bot.plan = null;
           bot.isReplan = true;
           bot.replanCount++;
@@ -1535,12 +1560,6 @@
           }
         }
         if (isHuman && !canPressHumanKey(game, stepKey, now)) {
-          const lockResetsUsed =
-            typeof piece.lockResets === "number"
-              ? piece.lockResets
-              : typeof piece.lockresets === "number"
-              ? piece.lockresets
-              : 0;
           const isMoveStep = stepKey === "moveLeft" || stepKey === "moveRight";
           if (
             !strictNet &&
@@ -1548,7 +1567,9 @@
             path.length - bot.plan.pathIdx >= 2 &&
             curLk >= 24 &&
             bot.stallResets < 1 &&
-            lockResetsUsed < 10
+            bot.replanCount < 2 &&
+            lockResetsUsed < 6 &&
+            readPendingGarbage(S) < 4
           ) {
             for (const stallKey of ["rotateCW", "rotateCCW"]) {
               if (
@@ -1593,6 +1614,18 @@
         return;
       }
       if (piece.x !== bot.plan.x || piece.r !== bot.plan.r) {
+        if (bot.replanCount >= 4 || curLk >= 24) {
+          releaseSoftDrop();
+          releaseMoveKey(true);
+          if (!send(game, ["hardDrop"], isHuman)) return;
+          bot.lastKeyAt = now;
+          bot.dropped = true;
+          bot.droppedAt = now;
+          bot.pieces++;
+          bot.status = "playing";
+          bot.nextAt = now + stepDelay(0.95);
+          return;
+        }
         bot.plan = null;
         bot.isReplan = true;
         bot.replanCount++;
@@ -1934,26 +1967,16 @@
     if (
       isHuman &&
       !bot.plan.preDropPaused &&
-      (piece.locking || 0) < 14 &&
+      curLk === 0 &&
+      bot.estGravity < 0.12 &&
       readPendingGarbage(S) < 4
     ) {
       bot.plan.preDropPaused = true;
-      const mult =
-        bot.estGravity >= 0.25 || (piece.locking || 0) > 0
-          ? 0.45 * (1 - skill)
-          : bellRandom(styleCfg.preDropMin, styleCfg.preDropMax);
+      const mult = bellRandom(styleCfg.preDropMin, styleCfg.preDropMax);
       if (mult > 0.05) {
         bot.nextAt = now + stepDelay(mult, 12);
         return;
       }
-    }
-
-    if (strictNet && (piece.locking || 0) >= 25) {
-      bot.dropped = true;
-      bot.droppedAt = now;
-      bot.pieces++;
-      bot.status = "playing";
-      return;
     }
 
     if (!send(game, ["hardDrop"], isHuman)) return;

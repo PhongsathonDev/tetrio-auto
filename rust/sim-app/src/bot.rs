@@ -577,13 +577,17 @@ impl BotPlayer {
             self.move_held_release_at = 0.0;
             let wait_limit = if self.move_held_moved {
                 if strict_net { 200.0 } else { 120.0 }
+            } else if piece.locking > 0 {
+                if strict_net { 160.0 } else { 110.0 }
             } else if strict_net {
                 360.0
             } else {
                 260.0
             };
-            if now_ms - self.move_held_moved_at >= wait_limit {
-                if !self.release_move_key(eng, false) {
+            if now_ms - self.move_held_moved_at >= wait_limit
+                || (!self.move_held_moved && piece.locking >= 16)
+            {
+                if !self.release_move_key(eng, piece.locking >= 16) {
                     return;
                 }
                 if let Some(pl) = &mut self.plan {
@@ -595,13 +599,14 @@ impl BotPlayer {
             return;
         }
 
+        let aligned_now = self
+            .plan
+            .as_ref()
+            .is_some_and(|pl| piece.x == pl.x && piece.r == pl.r);
         let early_lock_wakeup = piece.locking >= wakeup_lk
             && self.pending.is_none()
-            && self
-                .plan
-                .as_ref()
-                .is_some_and(|pl| piece.x != pl.x || piece.r != pl.r)
-            && (!is_human || now_ms - self.last_key_at >= 36.0);
+            && self.plan.is_some()
+            && (!is_human || now_ms - self.last_key_at >= if aligned_now { 28.0 } else { 36.0 });
 
         if now_ms < self.next_at && !early_lock_wakeup {
             return;
@@ -613,14 +618,23 @@ impl BotPlayer {
                 PendingKind::Rotate => piece.r as i32 != pend.from_val,
             };
             if !done {
-                let fast_blocked = !strict_net
-                    && (piece.locking > 0 || self.est_gravity >= 0.25)
-                    && now_ms - pend.at_ms >= 35.0;
+                let fast_blocked_ms = if strict_net {
+                    160.0
+                } else if is_human {
+                    (act * 0.6).clamp(48.0, 85.0)
+                } else {
+                    35.0
+                };
+                let fast_blocked = (piece.locking > 0 || (!strict_net && self.est_gravity >= 0.25))
+                    && now_ms - pend.at_ms >= fast_blocked_ms;
                 if !fast_blocked && now_ms - pend.at_ms < ack_timeout {
                     return;
                 }
                 self.pending = None;
-                if self.est_gravity >= 0.25 || piece.locking > 0 {
+                if (self.est_gravity >= 0.25 || piece.locking > 0)
+                    && self.replan_count < 4
+                    && piece.locking < 24
+                {
                     self.release_soft_drop(eng);
                     self.plan = None;
                     self.is_replan = true;
@@ -634,7 +648,7 @@ impl BotPlayer {
                 {
                     pl.pre_moves = 0;
                 }
-                if self.stuck > 3 {
+                if self.stuck > 3 || self.replan_count >= 4 || piece.locking >= 24 {
                     self.release_soft_drop(eng);
                     self.send(eng, &[Key::HardDrop]);
                     self.dropped = true;
@@ -676,7 +690,11 @@ impl BotPlayer {
                 999.0
             };
             let urgent = avail_frames < 55.0 || piece.locking > 0 || g >= 0.25;
-            let pressure_urgent = urgent || pending_garbage >= 4 || stack_height >= 13;
+            let pressure_urgent = urgent
+                || g >= 0.12
+                || avail_frames < 85.0
+                || pending_garbage >= 4
+                || stack_height >= 13;
             let use_bfs = self.is_replan || piece.locking > 0 || clearance <= 6 || g >= 0.25;
 
             let step_ms = if is_human { act * 0.85 } else { act };
@@ -696,24 +714,29 @@ impl BotPlayer {
                 let mut think =
                     act * self.bell_random(style_cfg.think_min, style_cfg.think_max) * hf * hd;
                 let pause_prob = if pressure_urgent {
-                    style_cfg.pause_chance * (1.0 - skill) * if urgent { 0.2 } else { 0.35 }
+                    0.0
                 } else {
                     style_cfg.pause_chance
                 };
                 if self.rng.next_f64() < pause_prob {
-                    let ps =
-                        (act / 55.0).clamp(0.35, 1.4) * if pressure_urgent { 0.45 } else { 1.0 };
+                    let ps = (act / 55.0).clamp(0.35, 1.4);
                     think += self.bell_random(style_cfg.pause_min, style_cfg.pause_max) * ps;
                 }
                 if urgent {
                     let factor = ((avail_frames - 22.0) / 33.0).clamp(0.0, 1.0);
                     think *= factor;
                 } else if pressure_urgent {
-                    think *= if pending_garbage >= 6 || stack_height >= 14 {
+                    let avail_scale = if avail_frames < 85.0 {
+                        ((avail_frames - 20.0) / 65.0).clamp(0.25, 1.0)
+                    } else {
+                        1.0
+                    };
+                    let pressure_scale = if pending_garbage >= 6 || stack_height >= 14 {
                         0.62
                     } else {
                         0.78
                     };
+                    think *= avail_scale.min(pressure_scale);
                 }
                 let base_floor = if strict_net {
                     34.0
@@ -754,17 +777,30 @@ impl BotPlayer {
                     .min(14 - piece.lock_resets)
                     .max(2);
                 let max_pl_base = (5.0 + 13.0 * skill).round() as usize;
-                let max_fl = if self.replan_count >= 3 {
+                let tight_lock =
+                    piece.locking >= 22 || self.replan_count >= 3 || piece.lock_resets >= 10;
+                let mid_lock = piece.locking >= 14 || self.replan_count >= 2;
+                let max_fl = if tight_lock {
+                    max_fl_base.min(2)
+                } else if mid_lock {
                     max_fl_base.min(3)
                 } else {
                     max_fl_base
                 };
-                let max_pl = if self.replan_count >= 3 {
-                    max_pl_base.min(6)
+                let max_pl = if tight_lock {
+                    max_pl_base.min(3)
+                } else if mid_lock {
+                    max_pl_base.min(5)
                 } else {
                     max_pl_base
                 };
-                let max_rots = if self.replan_count >= 3 { 2 } else { 3 };
+                let max_rots = if tight_lock {
+                    1
+                } else if mid_lock {
+                    2
+                } else {
+                    3
+                };
                 Some(GravitySearchCtx {
                     cur_x: piece.x,
                     cur_y: search_y,
@@ -774,7 +810,7 @@ impl BotPlayer {
                     max_floor_steps: max_fl,
                     max_path_len: max_pl,
                     max_rots,
-                    allow_floor_tspin: skill >= 0.45 && self.replan_count < 3,
+                    allow_floor_tspin: skill >= 0.45 && !mid_lock,
                 })
             } else {
                 None
@@ -1106,7 +1142,8 @@ impl BotPlayer {
                 tuck,
                 tspin,
                 tspin_lv: best.tspin_lv,
-                pre_drop_paused: (pressure_urgent && skill >= 0.55)
+                pre_drop_paused: pressure_urgent
+                    || piece.locking > 0
                     || (!strict_net && self.cfg.style_name == "master" && act <= 12.0),
                 use180,
                 use_das,
@@ -1133,6 +1170,14 @@ impl BotPlayer {
             let bb = eng.bitboard();
             let cur_y = (piece.y.ceil() as i32).clamp(0, (eng.total_rows as i32) - 1);
             if !Self::can_apply_step(&bb, piece.piece, piece.r, piece.x, cur_y, step) {
+                if self.replan_count >= 4 || piece.locking >= 24 || piece.lock_resets >= 10 {
+                    self.release_soft_drop(eng);
+                    self.send(eng, &[Key::HardDrop]);
+                    self.dropped = true;
+                    self.dropped_at = now_ms;
+                    self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 10.0);
+                    return;
+                }
                 // Path blocked by faster drop: replan immediately from current position!
                 self.plan = None;
                 self.is_replan = true;
@@ -1182,6 +1227,14 @@ impl BotPlayer {
             return;
         }
         if pl.path.is_some() && (piece.x != pl.x || piece.r != pl.r) {
+            if self.replan_count >= 4 || piece.locking >= 24 {
+                self.release_soft_drop(eng);
+                self.send(eng, &[Key::HardDrop]);
+                self.dropped = true;
+                self.dropped_at = now_ms;
+                self.next_at = now_ms + self.step_delay(act, strict_net, 0.95, 10.0);
+                return;
+            }
             // Path finished: verify we actually reached target (x, r); if not, replan!
             self.plan = None;
             self.is_replan = true;
@@ -1524,15 +1577,12 @@ impl BotPlayer {
 
         if is_human
             && !self.plan.as_ref().unwrap().pre_drop_paused
-            && piece.locking < 14
+            && piece.locking == 0
+            && self.est_gravity < 0.12
             && eng.get_pending_garbage_count() < 4
         {
             self.plan.as_mut().unwrap().pre_drop_paused = true;
-            let mult = if self.est_gravity >= 0.25 || piece.locking > 0 {
-                0.45 * (1.0 - skill)
-            } else {
-                self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max)
-            };
+            let mult = self.bell_random(style_cfg.pre_drop_min, style_cfg.pre_drop_max);
             if mult > 0.05 {
                 self.next_at = now_ms + self.step_delay(act, strict_net, mult, 12.0);
                 return;

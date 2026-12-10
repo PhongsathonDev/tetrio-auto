@@ -678,7 +678,7 @@
       return (y * X_SPAN + xi) * R_SPAN + (r & 3);
     };
 
-    const record = (r, x, y, tspinLv, path, rotCount) => {
+    const record = (r, x, y, tspinLv, path, rotCount, reversals) => {
       const cells = cellsRot[r];
       const cellKey = cells
         .map(([cx, cy]) => `${x + cx},${y + cy}`)
@@ -701,7 +701,8 @@
             prevStackHeight: prevM.stackHeight,
             pendingGarbage
           });
-        const bfsPenalty = Math.max(0, rotCount - 2) * 0.35 + steps * 0.04;
+        const extraRotPen = tspinLv > 0 ? Math.max(0, rotCount - 2) * 0.4 : Math.max(0, rotCount - 1) * 1.1;
+        const bfsPenalty = extraRotPen + reversals * 2.5 + steps * 0.18;
         const adjScore = res.score - bfsPenalty;
         byCells.set(key, {
           r,
@@ -734,6 +735,9 @@
         lastRot: false,
         lastRotDir: 0,
         lastKicked: false,
+        lastMoveDir: 0,
+        rotSinceMove: false,
+        reversals: 0,
         rotCount: 0,
         lastTest5_90: false,
         path: []
@@ -767,7 +771,7 @@
       if (allowFloorTSpin && cur.lastRot && ly === cur.y) {
         if (isT && tCenters[cur.r]) {
           tspinLv = checkTSpin(board, tCenters[cur.r], cur.x, ly, cur.lastTest5_90);
-        } else if (!isT && pieceType !== "O") {
+        } else if (!isT && pieceType !== "O" && cur.rotCount <= 2 && cur.path.length <= 4) {
           if (
             !fits(board, curCells, cur.x - 1, ly) &&
             !fits(board, curCells, cur.x + 1, ly) &&
@@ -777,7 +781,7 @@
           }
         }
       }
-      record(cur.r, cur.x, ly, tspinLv, cur.path, cur.rotCount);
+      record(cur.r, cur.x, ly, tspinLv, cur.path, cur.rotCount, cur.reversals);
 
       if (cur.path.length >= maxPathLen) continue;
       const onFloorNow = !fits(board, curCells, cur.x, cur.y + 1);
@@ -790,7 +794,16 @@
       for (let i = 0; i < moves.length; i++) {
         const dx = moves[i][0];
         const stepKey = moves[i][1];
+        const isReversal = cur.lastMoveDir !== 0 && dx === -cur.lastMoveDir;
         const nx = cur.x + dx;
+        if (
+          isReversal &&
+          !cur.rotSinceMove &&
+          !onFloorNow &&
+          fits(board, curCells, nx, Math.max(0, cur.y - fallStep))
+        ) {
+          continue;
+        }
         if (!fits(board, curCells, nx, cur.y)) continue;
         const ny = dropBy(board, curCells, nx, cur.y, fallStep);
         const idx = stateIdx(nx, ny, cur.r);
@@ -816,6 +829,9 @@
           lastRot: false,
           lastRotDir: 0,
           lastKicked: false,
+          lastMoveDir: dx,
+          rotSinceMove: false,
+          reversals: cur.reversals + (isReversal ? 1 : 0),
           rotCount: cur.rotCount,
           lastTest5_90: false,
           path: nextPath
@@ -871,6 +887,9 @@
           lastRot: ny === ry,
           lastRotDir: dr,
           lastKicked: didKick,
+          lastMoveDir: cur.lastMoveDir,
+          rotSinceMove: true,
+          reversals: cur.reversals,
           rotCount: cur.rotCount + 1,
           lastTest5_90: is90 && kickIdx === 4,
           path: nextPath
@@ -1028,12 +1047,12 @@
       for (let i = 0; i < all.length; i++) {
         const c = all[i];
         let execRisk = 0;
-        if (c.path && c.path.length > 4) {
-          execRisk += (c.path.length - 4) * (highG ? 7.5 : 3.5);
+        if (c.path && c.path.length > 3) {
+          execRisk += (c.path.length - 3) * (highG ? 6.5 : 3.2);
         }
         if (c.tuck) {
           execRisk += highG ? 16 : 7;
-        } else if (c.tspinLv > 0 && c.path && c.path.length > 5) {
+        } else if (c.tspinLv > 0 && c.path && c.path.length > 4) {
           execRisk += highG ? 12 : 5;
         }
         if (execRisk > 0) {

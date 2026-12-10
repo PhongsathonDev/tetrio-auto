@@ -658,6 +658,9 @@ fn find_reachable_placements(
         last_rot: bool,
         last_rot_dir: usize,
         last_kicked: bool,
+        last_move_dir: i32,
+        rot_since_move: bool,
+        reversals: i32,
         rot_count: i32,
         last_test5_90: bool,
         path: Vec<PlanStep>,
@@ -677,13 +680,22 @@ fn find_reachable_placements(
             last_rot: false,
             last_rot_dir: 0,
             last_kicked: false,
+            last_move_dir: 0,
+            rot_since_move: false,
+            reversals: 0,
             rot_count: 0,
             last_test5_90: false,
             path: Vec::new(),
         });
     }
 
-    let mut rec = |r: usize, x: i32, y: i32, tspin_lv: i32, path: &[PlanStep], rot_count: i32| {
+    let mut rec = |r: usize,
+                   x: i32,
+                   y: i32,
+                   tspin_lv: i32,
+                   path: &[PlanStep],
+                   rot_count: i32,
+                   reversals: i32| {
         let cells = &cells_rot[r];
         let key = pack_cells_key(x, y, cells, tspin_lv);
         let steps = path.len() as i32;
@@ -711,7 +723,12 @@ fn find_reachable_placements(
                 pending_garbage: cfg.pending_garbage,
             };
             let res = eval_board_inner(board, cells, x, y, &ctx);
-            let bfs_penalty = ((rot_count - 2).max(0) as f64) * 0.35 + (steps as f64) * 0.04;
+            let extra_rot_pen = if tspin_lv > 0 {
+                ((rot_count - 2).max(0) as f64) * 0.4
+            } else {
+                ((rot_count - 1).max(0) as f64) * 1.1
+            };
+            let bfs_penalty = extra_rot_pen + (reversals as f64) * 2.5 + (steps as f64) * 0.18;
             let adj_score = res.score - bfs_penalty;
             keys.push(key);
             list.push(PlacementCandidate {
@@ -741,6 +758,8 @@ fn find_reachable_placements(
                     check_t_spin(board, tc, cur.x, ly, cur.last_test5_90)
                 })
             } else if piece != Piece::O
+                && cur.rot_count <= 2
+                && cur.path.len() <= 4
                 && !board.fits(cur_cells, cur.x - 1, ly)
                 && !board.fits(cur_cells, cur.x + 1, ly)
                 && !board.fits(cur_cells, cur.x, ly - 1)
@@ -752,7 +771,15 @@ fn find_reachable_placements(
         } else {
             0
         };
-        rec(cur.r, cur.x, ly, tspin_lv, &cur.path, cur.rot_count);
+        rec(
+            cur.r,
+            cur.x,
+            ly,
+            tspin_lv,
+            &cur.path,
+            cur.rot_count,
+            cur.reversals,
+        );
 
         if cur.path.len() >= gctx.max_path_len {
             continue;
@@ -764,7 +791,15 @@ fn find_reachable_placements(
 
         // Horizontal moves
         for (dx, step) in [(-1, PlanStep::MoveLeft), (1, PlanStep::MoveRight)] {
+            let is_reversal = cur.last_move_dir != 0 && dx == -cur.last_move_dir;
             let nx = cur.x + dx;
+            if is_reversal
+                && !cur.rot_since_move
+                && !on_floor_now
+                && board.fits(cur_cells, nx, (cur.y - fall_step).max(0))
+            {
+                continue;
+            }
             if !board.fits(cur_cells, nx, cur.y) {
                 continue;
             }
@@ -799,6 +834,9 @@ fn find_reachable_placements(
                 last_rot: false,
                 last_rot_dir: 0,
                 last_kicked: false,
+                last_move_dir: dx,
+                rot_since_move: false,
+                reversals: cur.reversals + i32::from(is_reversal),
                 rot_count: cur.rot_count,
                 last_test5_90: false,
                 path: next_path,
@@ -875,6 +913,9 @@ fn find_reachable_placements(
                 last_rot: ny == ry,
                 last_rot_dir: dr,
                 last_kicked: did_kick,
+                last_move_dir: cur.last_move_dir,
+                rot_since_move: true,
+                reversals: cur.reversals,
                 rot_count: cur.rot_count + 1,
                 last_test5_90: is_90 && kick_idx == 4,
                 path: next_path,
@@ -1302,15 +1343,15 @@ pub fn choose_placement_traced(
         for c in &mut all {
             let mut exec_risk = 0.0;
             if let Some(ref path) = c.path
-                && path.len() > 4
+                && path.len() > 3
             {
-                exec_risk += ((path.len() - 4) as f64) * if high_g { 7.5 } else { 3.5 };
+                exec_risk += ((path.len() - 3) as f64) * if high_g { 6.5 } else { 3.2 };
             }
             if c.tuck.is_some() {
                 exec_risk += if high_g { 16.0 } else { 7.0 };
             } else if c.tspin_lv > 0
                 && let Some(ref path) = c.path
-                && path.len() > 5
+                && path.len() > 4
             {
                 exec_risk += if high_g { 12.0 } else { 5.0 };
             }
