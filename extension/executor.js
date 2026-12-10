@@ -138,9 +138,9 @@
       return { ms: bellRandom(16, 26), minFrames: 1.2 };
     }
     if (key === "moveLeft" || key === "moveRight") {
-      const hi = Math.min(48, Math.max(36, act * 0.5));
-      const lo = Math.min(34, hi * 0.72);
-      return { ms: bellRandom(lo, hi), minFrames: 1.8, maxFrames: 3.0 };
+      const hi = Math.min(48, Math.max(38, act * 0.5));
+      const lo = Math.min(36, hi * 0.8);
+      return { ms: bellRandom(lo, hi), minFrames: 2.0, maxFrames: 3.0 };
     }
     const hi = Math.min(112, Math.max(60, act * 0.95));
     const lo = Math.min(54, hi * 0.60);
@@ -428,8 +428,6 @@
     log.durationSec = Math.round(sec * 10) / 10;
     log.pps = sec > 0 ? Math.round((log.pieces / sec) * 100) / 100 : 0;
     log.lpm = sec > 0 ? Math.round(((log.lines / sec) * 60) * 10) / 10 : 0;
-    log.replanCount = bot.replanCount;
-    log.stallResets = bot.stallResets;
     sessionLogs.push(log);
     if (sessionLogs.length > MAX_SESSION_LOGS) {
       sessionLogs.splice(0, sessionLogs.length - MAX_SESSION_LOGS);
@@ -972,6 +970,7 @@
           bot.plan = null;
           bot.isReplan = true;
           bot.replanCount++;
+          if (bot.sessionLog) bot.sessionLog.replanCount++;
           bot.stuck = 0;
           return;
         }
@@ -1147,7 +1146,7 @@
       const midLock = curLk >= 14 || bot.replanCount >= 2;
       const maxFl = tightLock ? Math.min(maxFlBase, 2) : midLock ? Math.min(maxFlBase, 3) : maxFlBase;
       const maxPl = tightLock ? Math.min(maxPlBase, 3) : midLock ? Math.min(maxPlBase, 5) : maxPlBase;
-      const maxRots = tightLock ? 1 : midLock ? 2 : 3;
+      const maxRots = tightLock ? 1 : midLock || (g >= 0.4 && skill < 0.85) ? 2 : 3;
       const allowFloorTSpin = skill >= 0.45 && !midLock;
       const gravityCtx = useBfs
         ? {
@@ -1532,14 +1531,16 @@
           bot.plan = null;
           bot.isReplan = true;
           bot.replanCount++;
+          if (bot.sessionLog) bot.sessionLog.replanCount++;
           return;
         }
-        // Use DAS slide if all remaining path steps are identical horizontal moves to wallX / wallX - dir.
+        // Use DAS slide if all remaining path steps are identical horizontal moves to wallX (or wallX - dir tapback).
+        const remSteps = path.length - bot.plan.pathIdx;
         if (
           bot.plan.useDas &&
           (isHuman || strictNet) &&
           (stepKey === "moveLeft" || stepKey === "moveRight") &&
-          path.length - bot.plan.pathIdx >= 2 &&
+          remSteps >= 2 &&
           piece.r === bot.plan.r
         ) {
           let allSame = true;
@@ -1560,12 +1561,24 @@
               curY,
               bot.estGravity
             );
+            const exactWall = !!(dasInfo && dasInfo.wallX === bot.plan.x);
+            const tapbackWall =
+              !!dasInfo &&
+              !exactWall &&
+              remSteps >= 3 &&
+              Math.abs(dasInfo.wallX - bot.plan.x) === 1 &&
+              bot.estGravity < 0.35 &&
+              computeClearance(S.board, game, piece.type, piece.r, piece.x, curY) >= 4;
             if (
-              dasInfo &&
-              dasInfo.wallX === bot.plan.x &&
+              (exactWall || tapbackWall) &&
               startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman || strictNet)
             ) {
-              bot.plan.pathIdx = path.length;
+              if (tapbackWall) {
+                bot.plan.path = null;
+                bot.plan.pathIdx = 0;
+              } else {
+                bot.plan.pathIdx = path.length;
+              }
               return;
             }
           }
@@ -1590,9 +1603,11 @@
               ) {
                 bot.lastKeyAt = now;
                 bot.stallResets++;
+                if (bot.sessionLog) bot.sessionLog.stallResets++;
                 bot.plan = null;
                 bot.isReplan = true;
                 bot.replanCount++;
+                if (bot.sessionLog) bot.sessionLog.replanCount++;
                 bot.nextAt = now + stepDelay(0.65, 16);
                 return;
               }
@@ -1635,6 +1650,7 @@
         bot.plan = null;
         bot.isReplan = true;
         bot.replanCount++;
+        if (bot.sessionLog) bot.sessionLog.replanCount++;
         return;
       }
     }
@@ -1692,7 +1708,16 @@
       if (!Number.isFinite(targetX)) return;
       const pyCeil = Math.max(0, Math.ceil(piece.y || 0));
       if (allowDas && (isHuman || strictNet)) {
-        const dasInfo = findDasTarget(game, S.board, piece.type, piece.r, piece.x, targetX, pyCeil);
+        const dasInfo = findDasTarget(
+          game,
+          S.board,
+          piece.type,
+          piece.r,
+          piece.x,
+          targetX,
+          pyCeil,
+          bot.estGravity
+        );
         if (dasInfo) {
           startDasHold(game, dasInfo.key, dasInfo.wallX, piece.x, now, isHuman || strictNet);
           return;

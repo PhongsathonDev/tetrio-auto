@@ -838,11 +838,8 @@ class TetrioSimEngine {
     this._usedSoftDropOnPiece = false;
 
     this.falling = null;
-    this.softDropHeld = false;
-    this.moveHeldDir = 0;
-    this.moveHoldMs = 0;
-    this.arrAccumMs = 0;
-
+    // Key hold state belongs to the input controller, not the locked piece:
+    // unreleased move/softDrop keys stay held across lock -> next piece spawn.
     if (this.targetLines > 0 && this.stats.lines >= this.targetLines) {
       this.playing = false;
       this.gameoverreason = "clear";
@@ -1070,9 +1067,35 @@ class TetrioSimEngine {
     }
 
     if (this.sleepFrames > 0) {
+      if (this._events.length) {
+        const sleepBatch = this._events.splice(0).sort((a, b) => a.subframe - b.subframe);
+        for (let i = 0; i < sleepBatch.length; i++) {
+          const ev = sleepBatch[i];
+          if (ev.key === "softDrop") {
+            if (ev.kind === "keydown" && !this.softDropHeld) this.recordKeyPress("softDrop");
+            this.softDropHeld = ev.kind === "keydown";
+          } else if (ev.key === "moveLeft" || ev.key === "moveRight") {
+            const dir = ev.key === "moveLeft" ? -1 : 1;
+            if (ev.kind === "keydown") {
+              if (this.moveHeldDir !== dir) {
+                this.recordKeyPress(ev.key);
+                this.moveHeldDir = dir;
+                this.moveHoldMs = 0;
+                this.arrAccumMs = 0;
+              }
+            } else if (this.moveHeldDir === dir) {
+              this.moveHeldDir = 0;
+              this.moveHoldMs = 0;
+              this.arrAccumMs = 0;
+            }
+          }
+        }
+      }
+      if (this.moveHeldDir !== 0) {
+        this.moveHoldMs += 1000 / 60;
+      }
       this.sleepFrames--;
       if (this.sleepFrames === 0 && !this.falling) this.spawnNext();
-      this._events.length = 0;
       return;
     }
 

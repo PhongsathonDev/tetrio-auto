@@ -4,15 +4,15 @@ const { makeRng } = require("./engine");
 
 const ZENITH_FLOORS = [
   { floor: 1, name: "Hall of Beginnings", thresholdM: 0, incomingApm: 12, messiness: 0.30, gravity: 0.020 },
-  { floor: 2, name: "The Hotel", thresholdM: 50, incomingApm: 18, messiness: 0.38, gravity: 0.025 },
-  { floor: 3, name: "The Casino", thresholdM: 150, incomingApm: 24, messiness: 0.45, gravity: 0.030 },
-  { floor: 4, name: "The Arena", thresholdM: 300, incomingApm: 32, messiness: 0.52, gravity: 0.035 },
-  { floor: 5, name: "The Museum", thresholdM: 450, incomingApm: 42, messiness: 0.58, gravity: 0.045 },
-  { floor: 6, name: "Abandoned Offices", thresholdM: 650, incomingApm: 54, messiness: 0.64, gravity: 0.055 },
-  { floor: 7, name: "The Laboratory", thresholdM: 850, incomingApm: 68, messiness: 0.70, gravity: 0.070 },
-  { floor: 8, name: "The Core", thresholdM: 1100, incomingApm: 84, messiness: 0.76, gravity: 0.090 },
-  { floor: 9, name: "Corruption", thresholdM: 1350, incomingApm: 102, messiness: 0.82, gravity: 0.120 },
-  { floor: 10, name: "Platform of the Gods", thresholdM: 1650, incomingApm: 122, messiness: 0.88, gravity: 0.160 }
+  { floor: 2, name: "The Hotel", thresholdM: 50, incomingApm: 18, messiness: 0.38, gravity: 0.050 },
+  { floor: 3, name: "The Casino", thresholdM: 150, incomingApm: 24, messiness: 0.45, gravity: 0.090 },
+  { floor: 4, name: "The Arena", thresholdM: 300, incomingApm: 32, messiness: 0.52, gravity: 0.130 },
+  { floor: 5, name: "The Museum", thresholdM: 450, incomingApm: 42, messiness: 0.58, gravity: 0.180 },
+  { floor: 6, name: "Abandoned Offices", thresholdM: 650, incomingApm: 54, messiness: 0.64, gravity: 0.250 },
+  { floor: 7, name: "The Laboratory", thresholdM: 850, incomingApm: 68, messiness: 0.70, gravity: 0.300 },
+  { floor: 8, name: "The Core", thresholdM: 1100, incomingApm: 84, messiness: 0.76, gravity: 0.340 },
+  { floor: 9, name: "Corruption", thresholdM: 1350, incomingApm: 102, messiness: 0.82, gravity: 0.400 },
+  { floor: 10, name: "Platform of the Gods", thresholdM: 1650, incomingApm: 122, messiness: 0.88, gravity: 0.480 }
 ];
 
 class QuickPlaySim {

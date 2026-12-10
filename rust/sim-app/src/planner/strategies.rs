@@ -1109,8 +1109,10 @@ fn score_quickplay(args: &StrategyScoreArgs<'_>) -> f64 {
         if args.lc > 0 && args.combo > 0 {
             adj += f64::from(args.combo.min(8)) * 11.0;
         }
+        let protect_lim = if args.holes <= 1 { safe_h + 2 } else { safe_h };
         if args.b2b >= 2
-            && ch_h < safe_h
+            && ch_h < protect_lim
+            && args.holes <= 1
             && solid_cnt < 2
             && pg < 5
             && args.lc > 0

@@ -635,17 +635,17 @@ fn find_reachable_placements(
         gctx.cur_y
     };
 
-    // State space: x in -2..11 (14 cols), y in 0..h (40 rows), r in 0..4 => 2240 states.
+    // State space: x in -2..11 (14 cols), y in 0..h (40 rows), r in 0..4, last_rot bit => 4480 states.
     const X_OFF: i32 = 2;
     const X_SPAN: usize = 14;
-    const R_SPAN: usize = 4;
+    const R_SPAN: usize = 8;
     let total_states = X_SPAN * (h as usize) * R_SPAN;
-    let state_idx = |x: i32, y: i32, r: usize| -> Option<usize> {
+    let state_idx = |x: i32, y: i32, r: usize, last_rot: bool| -> Option<usize> {
         let xi = x + X_OFF;
         if xi < 0 || xi >= X_SPAN as i32 || y < 0 || y >= h {
             return None;
         }
-        Some(((y as usize) * X_SPAN + (xi as usize)) * R_SPAN + (r % 4))
+        Some((((y as usize) * X_SPAN + (xi as usize)) * 4 + (r % 4)) * 2 + usize::from(last_rot))
     };
 
     #[derive(Clone)]
@@ -687,7 +687,7 @@ fn find_reachable_placements(
     let mut visited = vec![false; total_states];
     let mut queue: VecDeque<Node> = VecDeque::with_capacity(256);
 
-    if let Some(idx) = state_idx(gctx.cur_x, start_y, gctx.cur_r % 4) {
+    if let Some(idx) = state_idx(gctx.cur_x, start_y, gctx.cur_r % 4, false) {
         visited[idx] = true;
         queue.push_back(Node {
             x: gctx.cur_x,
@@ -719,7 +719,7 @@ fn find_reachable_placements(
         let steps = path.len() as i32;
         let trail_run = trailing_move_run(path);
         let extra_rot_pen = if tspin_lv >= 2 {
-            ((rot_count - 2).max(0) as f64) * 0.4
+            ((rot_count - 2).max(0) as f64) * 3.5
         } else {
             ((rot_count - 1).max(0) as f64) * 1.1
         };
@@ -867,7 +867,8 @@ fn find_reachable_placements(
                     }
                 }
                 let ny = drop_by(board, n_cells, rx, ry, fall_step);
-                let Some(idx) = state_idx(rx, ny, nr) else {
+                let did_last_rot = ny == ry;
+                let Some(idx) = state_idx(rx, ny, nr, did_last_rot) else {
                     continue;
                 };
                 if visited[idx] {
@@ -923,7 +924,7 @@ fn find_reachable_placements(
                 continue;
             }
             let ny = drop_by(board, cur_cells, nx, cur.y, fall_step);
-            let Some(idx) = state_idx(nx, ny, cur.r) else {
+            let Some(idx) = state_idx(nx, ny, cur.r, false) else {
                 continue;
             };
             if visited[idx] {

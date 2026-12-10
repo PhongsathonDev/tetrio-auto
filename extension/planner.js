@@ -670,12 +670,12 @@
 
     const X_OFF = 2;
     const X_SPAN = w + 4;
-    const R_SPAN = 4;
+    const R_SPAN = 8;
     const visited = new Uint8Array(X_SPAN * h * R_SPAN);
-    const stateIdx = (x, y, r) => {
+    const stateIdx = (x, y, r, lastRot = false) => {
       const xi = x + X_OFF;
       if (xi < 0 || xi >= X_SPAN || y < 0 || y >= h) return -1;
-      return (y * X_SPAN + xi) * R_SPAN + (r & 3);
+      return ((y * X_SPAN + xi) * 4 + (r & 3)) * 2 + (lastRot ? 1 : 0);
     };
 
     const trailingMoveRun = (p) => {
@@ -720,7 +720,7 @@
             prevStackHeight: prevM.stackHeight,
             pendingGarbage
           });
-        const extraRotPen = tspinLv >= 2 ? Math.max(0, rotCount - 2) * 0.4 : Math.max(0, rotCount - 1) * 1.1;
+        const extraRotPen = tspinLv >= 2 ? Math.max(0, rotCount - 2) * 3.5 : Math.max(0, rotCount - 1) * 1.1;
         const bfsPenalty = extraRotPen + reversals * 2.5 + steps * 0.18;
         const rawScore = prev ? prev.rawScore : res.score;
         const adjScore = rawScore - bfsPenalty;
@@ -841,7 +841,8 @@
             if (gctx.allow180 && cur.lastRotDir === dr) continue;
           }
           const ny = dropBy(board, nCells, rx, ry, fallStep);
-          const idx = stateIdx(rx, ny, nr);
+          const didLastRot = ny === ry;
+          const idx = stateIdx(rx, ny, nr, didLastRot);
           if (idx < 0 || visited[idx]) continue;
           const nextLowest = Math.max(cur.lowestY, ny);
           const onFloorNext = !fits(board, nCells, rx, ny + 1);
@@ -895,7 +896,7 @@
         }
         if (!fits(board, curCells, nx, cur.y)) continue;
         const ny = dropBy(board, curCells, nx, cur.y, fallStep);
-        const idx = stateIdx(nx, ny, cur.r);
+        const idx = stateIdx(nx, ny, cur.r, false);
         if (idx < 0 || visited[idx]) continue;
         const nextLowest = Math.max(cur.lowestY, ny);
         const onFloorNext = !fits(board, curCells, nx, ny + 1);

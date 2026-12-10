@@ -25,63 +25,63 @@ pub const ZENITH_FLOORS: [FloorSpec; 10] = [
         threshold_m: 50.0,
         incoming_apm: 18.0,
         messiness: 0.38,
-        gravity: 0.025,
+        gravity: 0.050,
     },
     FloorSpec {
         name: "The Casino",
         threshold_m: 150.0,
         incoming_apm: 24.0,
         messiness: 0.45,
-        gravity: 0.030,
+        gravity: 0.090,
     },
     FloorSpec {
         name: "The Arena",
         threshold_m: 300.0,
         incoming_apm: 32.0,
         messiness: 0.52,
-        gravity: 0.035,
+        gravity: 0.130,
     },
     FloorSpec {
         name: "The Museum",
         threshold_m: 450.0,
         incoming_apm: 42.0,
         messiness: 0.58,
-        gravity: 0.045,
+        gravity: 0.180,
     },
     FloorSpec {
         name: "Abandoned Offices",
         threshold_m: 650.0,
         incoming_apm: 54.0,
         messiness: 0.64,
-        gravity: 0.055,
+        gravity: 0.250,
     },
     FloorSpec {
         name: "The Laboratory",
         threshold_m: 850.0,
         incoming_apm: 68.0,
         messiness: 0.70,
-        gravity: 0.070,
+        gravity: 0.300,
     },
     FloorSpec {
         name: "The Core",
         threshold_m: 1100.0,
         incoming_apm: 84.0,
         messiness: 0.76,
-        gravity: 0.090,
+        gravity: 0.340,
     },
     FloorSpec {
         name: "Corruption",
         threshold_m: 1350.0,
         incoming_apm: 102.0,
         messiness: 0.82,
-        gravity: 0.120,
+        gravity: 0.400,
     },
     FloorSpec {
         name: "Platform of the Gods",
         threshold_m: 1650.0,
         incoming_apm: 122.0,
         messiness: 0.88,
-        gravity: 0.160,
+        gravity: 0.480,
     },
 ];
 
@@ -352,6 +352,12 @@ mod tests {
         assert!(qp.altitude >= 50.0);
         assert!(qp.floor >= 2);
         assert!(qp.kos >= 1);
+
+        // Floor 6+ ramps >= 0.25G (high-G BFS), Floor 10 reaches >= 0.45G
+        eng.attack_sent += 4000;
+        qp.step(&mut eng, 2000.0 + frame_ms, frame_ms);
+        assert_eq!(qp.floor, 10);
+        assert!(eng.gravity >= 0.45);
 
         // Fatigue at 8:00 (480s) adds 2 un-clearable solid garbage rows
         qp.step(&mut eng, 480_000.0, frame_ms);

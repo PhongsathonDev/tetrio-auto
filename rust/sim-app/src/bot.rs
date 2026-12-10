@@ -796,7 +796,7 @@ impl BotPlayer {
                 };
                 let max_rots = if tight_lock {
                     1
-                } else if mid_lock {
+                } else if mid_lock || (g >= 0.4 && skill < 0.85) {
                     2
                 } else {
                     3
@@ -1184,10 +1184,54 @@ impl BotPlayer {
                 self.replan_count += 1;
                 return;
             }
+            let plan_x = pl.x;
+            let plan_r = pl.r;
+            let use_das = pl.use_das;
+            let path_slice = pl.path.as_deref().unwrap_or(&[]);
+            let rem_steps = path_slice.len().saturating_sub(pl.path_idx);
+            let all_same_move = use_das
+                && (is_human || strict_net)
+                && matches!(step, PlanStep::MoveLeft | PlanStep::MoveRight)
+                && rem_steps >= 2
+                && piece.r == plan_r
+                && path_slice[pl.path_idx..].iter().all(|&s| s == step);
+            if all_same_move
+                && let Some((das_key, wall_x)) = Self::find_das_target(
+                    &bb,
+                    piece.piece,
+                    piece.r,
+                    piece.x,
+                    plan_x,
+                    cur_y,
+                    self.est_gravity,
+                )
+            {
+                let exact_wall = wall_x == plan_x;
+                let tapback_wall = !exact_wall
+                    && rem_steps >= 3
+                    && (wall_x - plan_x).abs() == 1
+                    && self.est_gravity < 0.35
+                    && Self::compute_clearance(&bb, piece.piece, piece.r, piece.x, cur_y) >= 4;
+                if (exact_wall || tapback_wall)
+                    && self.start_das_hold(eng, das_key, wall_x, piece.x)
+                {
+                    if let Some(pl_mut) = self.plan.as_mut() {
+                        if tapback_wall {
+                            pl_mut.path = None;
+                            pl_mut.path_idx = 0;
+                        } else if let Some(p_vec) = pl_mut.path.as_ref() {
+                            pl_mut.path_idx = p_vec.len();
+                        }
+                    }
+                    return;
+                }
+            }
             let key = Self::step_to_key(step);
             let is_move = matches!(step, PlanStep::MoveLeft | PlanStep::MoveRight);
             let from_val = if is_move { piece.x } else { piece.r as i32 };
-            pl.path_idx += 1;
+            if let Some(pl_mut) = self.plan.as_mut() {
+                pl_mut.path_idx += 1;
+            }
 
             self.send(eng, &[key]);
             self.record_send_time(eng);

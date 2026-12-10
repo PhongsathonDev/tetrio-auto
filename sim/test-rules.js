@@ -320,6 +320,13 @@ function runRuleTests() {
     assert(qp.floor >= 2, `Expected floor >= 2, got ${qp.floor}`);
     assert(qp.kos >= 1, `Expected kos >= 1, got ${qp.kos}`);
 
+    // Floor 6+ crosses >= 0.25G (exercising high-gravity BFS), scaling up to 0.48G at Floor 10.
+    assert(e.gravity >= 0.25 - 1e-6 && qp.floor < 10);
+    e.attackSent += 4000;
+    qp.step(e, 2000 + frameMs, frameMs);
+    assert.strictEqual(qp.floor, 10);
+    assert(e.gravity >= 0.45, `Expected Floor 10 gravity >= 0.45, got ${e.gravity}`);
+
     qp.step(e, 480000, frameMs);
     assert.strictEqual(qp.fatigueStage, 1);
     assert(e.board[e.totalRows - 1].every((v) => v === "#"));
@@ -644,9 +651,14 @@ function runRuleTests() {
     const e = new TetrioSimEngine({ seed: 1003, gravity: 0.25, maxPieces: 15, recordTelemetry: true });
     const pushedEvents = [];
     const origPushInput = e.pushInput.bind(e);
-    e.pushInput = (down, key, subframe) => {
-      pushedEvents.push({ frame: e.frame, down, key, serial: e.stats.piecesplaced });
-      return origPushInput(down, key, subframe);
+    e.pushInput = (kind, payload) => {
+      pushedEvents.push({
+        frame: e.simFrame,
+        down: kind === "keydown",
+        key: payload && payload.key,
+        serial: e.stats.piecesplaced
+      });
+      return origPushInput(kind, payload);
     };
     const sb = createSandbox(e, {
       mode: "human",
@@ -662,6 +674,7 @@ function runRuleTests() {
       virtualNow += frameMs;
       sb.step(virtualNow);
     }
+    assert(pushedEvents.some((ev) => ev.key === "hardDrop" && ev.down), "Expected hardDrop events");
     const downMoves = new Set();
     for (const ev of pushedEvents) {
       if (ev.key === "moveLeft" || ev.key === "moveRight") {
@@ -676,6 +689,26 @@ function runRuleTests() {
         );
       }
     }
+  });
+
+  test("Simulator persists unreleased move keys across lock and sleepFrames (cross-piece DAS parity)", () => {
+    const e = new TetrioSimEngine({ seed: 77, dasMs: 85, arrMs: 0, areFrames: 2 });
+    e.pushInput("keydown", { key: "moveRight", subframe: 0.1 });
+    e.stepFrame(1000 / 60);
+    e.pushInput("keydown", { key: "hardDrop", subframe: 0.2 });
+    e.stepFrame((2 * 1000) / 60);
+    // Piece 1 locked, moveRight is STILL held through 2 ARE frames + Piece 2 spawn -> DAS must warp Piece 2 to right wall
+    assert.strictEqual(e.stats.piecesplaced, 1);
+    assert.strictEqual(e.moveHeldDir, 1);
+    e.stepFrame((3 * 1000) / 60);
+    e.stepFrame((4 * 1000) / 60);
+    e.stepFrame((5 * 1000) / 60);
+    e.stepFrame((6 * 1000) / 60);
+    e.stepFrame((7 * 1000) / 60);
+    assert(e.falling && e.falling.x >= 7, `Expected cross-piece DAS warp on unreleased moveRight, got x=${e.falling && e.falling.x}`);
+    e.pushInput("keyup", { key: "moveRight", subframe: 0.5 });
+    e.stepFrame((8 * 1000) / 60);
+    assert.strictEqual(e.moveHeldDir, 0);
   });
 
   let failed = 0;

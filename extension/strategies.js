@@ -1546,7 +1546,8 @@
           }
           if (
             b2b >= 2 &&
-            chH < safeH &&
+            chH < safeH + (holes <= 1 ? 2 : 0) &&
+            holes <= 1 &&
             solidCnt < 2 &&
             pg < 5 &&
             linesCleared > 0 &&

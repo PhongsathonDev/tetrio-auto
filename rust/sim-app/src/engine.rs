@@ -1338,11 +1338,7 @@ impl TetrioSimEngine {
         self.used_hold_on_piece = false;
         self.used_soft_drop_on_piece = false;
         self.falling = None;
-        self.soft_drop_held = false;
-        self.move_held_dir = 0;
-        self.move_hold_ms = 0.0;
-        self.arr_accum_ms = 0.0;
-
+        // Key hold state belongs to the input controller, not the locked piece.
         if self.target_lines > 0 && self.stats.lines >= self.target_lines {
             self.playing = false;
             self.gameoverreason = Some("clear");
@@ -1587,11 +1583,43 @@ impl TetrioSimEngine {
         }
 
         if self.sleep_frames > 0 {
+            if !self.events.is_empty() {
+                let mut sleep_batch = std::mem::take(&mut self.events);
+                sleep_batch.sort_by(|a, b| {
+                    a.subframe
+                        .partial_cmp(&b.subframe)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                for ev in sleep_batch {
+                    if ev.key == Key::SoftDrop {
+                        if ev.keydown && !self.soft_drop_held {
+                            self.record_key_press(Key::SoftDrop);
+                        }
+                        self.soft_drop_held = ev.keydown;
+                    } else if matches!(ev.key, Key::MoveLeft | Key::MoveRight) {
+                        let dir = if ev.key == Key::MoveLeft { -1 } else { 1 };
+                        if ev.keydown {
+                            if self.move_held_dir != dir {
+                                self.record_key_press(ev.key);
+                                self.move_held_dir = dir;
+                                self.move_hold_ms = 0.0;
+                                self.arr_accum_ms = 0.0;
+                            }
+                        } else if self.move_held_dir == dir {
+                            self.move_held_dir = 0;
+                            self.move_hold_ms = 0.0;
+                            self.arr_accum_ms = 0.0;
+                        }
+                    }
+                }
+            }
+            if self.move_held_dir != 0 {
+                self.move_hold_ms += 1000.0 / 60.0;
+            }
             self.sleep_frames -= 1;
             if self.sleep_frames == 0 && self.falling.is_none() {
                 self.spawn_next();
             }
-            self.events.clear();
             return;
         }
 
@@ -2040,5 +2068,32 @@ mod tests {
         e.step_frame(16.0);
         assert_eq!(e.falling.unwrap().lowest_row, 38);
         assert_eq!(e.falling.unwrap().lock_resets, 0);
+    }
+
+    #[test]
+    fn held_move_key_persists_across_lock_and_are_frames() {
+        let mut e = TetrioSimEngine::new(&EngineOpts {
+            seed: 77,
+            das_ms: 85.0,
+            arr_ms: 0.0,
+            are_frames: 2,
+            ..Default::default()
+        });
+        let frame_ms = 1000.0 / 60.0;
+        e.push_input(true, Key::MoveRight, 0.1);
+        e.step_frame(frame_ms);
+        e.push_input(true, Key::HardDrop, 0.2);
+        e.step_frame(2.0 * frame_ms);
+        assert_eq!(e.stats.piecesplaced, 1);
+        assert_eq!(e.move_held_dir, 1);
+        e.step_frame(3.0 * frame_ms);
+        e.step_frame(4.0 * frame_ms);
+        e.step_frame(5.0 * frame_ms);
+        e.step_frame(6.0 * frame_ms);
+        e.step_frame(7.0 * frame_ms);
+        assert!(e.falling.unwrap().x >= 7);
+        e.push_input(false, Key::MoveRight, 0.5);
+        e.step_frame(8.0 * frame_ms);
+        assert_eq!(e.move_held_dir, 0);
     }
 }
