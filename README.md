@@ -7,7 +7,7 @@
 
 A TETR.IO auto-play bot (Chrome and Edge Manifest V3 extension) paired with a 60 FPS offline physics simulator in Rust and Node.js. It reads `gsm.board` and `gsm.falling` directly from the game client and queues inputs into TETR.IO's internal `esm` system without OCR or screen capture.
 
-> **Note:** Using automated play carries a risk of getting banned across all modes (both online and offline). When testing live, use `Human` mode with a safe human delay (`60-100 ms`), and raise `Speed (ms)` if the board ever resyncs.
+> **Note:** Using automated play carries a risk of getting banned across all modes (both online and offline).
 
 ## How it works
 
